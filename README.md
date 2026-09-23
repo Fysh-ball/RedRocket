@@ -99,7 +99,7 @@ where the process is weak: [How Red Rocket was built](HOW_THIS_WAS_BUILT.md).
 
 If you did find this app useful please consider donating me a cup of rice!
 
-[![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/C0C71L2ELD)
+[![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/fysh_yum)
 
 ---
 
