@@ -12,8 +12,16 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.viewmodel.compose.viewModel
 import site.fysh.redrocket.EmergencyApp
 import site.fysh.redrocket.ui.theme.EmergencyAppTheme
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
+    /** Android always allows the sending service to start while the app is on screen. */
+    override fun onResume() {
+        super.onResume()
+        val app = application as EmergencyApp
+        app.appScope.launch { app.resumeUnsent() }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         // Install the SplashScreen before super.onCreate so the system holds the
         // splash window until the first composition is ready. This gives a clean

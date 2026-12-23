@@ -1006,7 +1006,9 @@ class MainViewModel(
         Log.i(TAG, "onStopSending() called")
         monitoringJob?.cancel()
         monitoringJob = null
-        viewModelScope.launch {
+        // appScope: closing the app right after Stop must not leave messages on disk to be resumed
+        // Main.immediate: the counters must be zero before startMonitoring() below reads them.
+        app.appScope.launch(Dispatchers.Main.immediate) {
             queueManager.hardReset()
         }
         EmergencySendingService.stopService(app)
@@ -1469,7 +1471,7 @@ class MainViewModel(
             // we are about to repopulate.
             EmergencySendingService.stopService(app)
             app.queueManager.clearQueue()
-            app.queueManager.enqueueScenario(listOf(recipient), message, "test-send-${UUID.randomUUID()}")
+            app.queueManager.enqueueScenario(listOf(recipient), message, "${MessageQueueManager.TEST_SEND_PREFIX}${UUID.randomUUID()}")
             EmergencySendingService.startService(app)
             AppLogger.log(app.database, app.appScope, "test_send", "Test message sent to ...${normalized.takeLast(4)}")
         }

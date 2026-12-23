@@ -7,6 +7,11 @@ Tracks known bugs, edge cases, and unresolved issues.
 
 ## CURRENT ISSUES
 
+- Resuming unsent messages, limits:
+  - A text that was being sent at the moment of the crash or reboot may arrive twice; Red Rocket cannot know whether it went out.
+  - On Android 15+, if Red Rocket is not exempt from battery optimization, Android refuses the sending service after a reboot. Red Rocket still tries to send, but Android may cut it off, so a "messages NOT sent yet" notification asks the user to tap.
+  - After Force Stop, nothing happens until the app is opened.
+  - The alert's severity and "Keep Trying = OFF" are not saved: after a restart the battery reminder uses the 30-minute timing and Keep Trying is ON.
 - **INTERNET permission (v2.0+)**: Red Rocket now declares `android.permission.INTERNET`. This is the first version to require network access. The version check is a read-only request to `api.github.com` on app start and sends nothing about the user. Since v2.2.0 the optional alert-enrichment feature (off by default) can make a second request, sending approximate coordinates only. No SMS data, contacts, or user content is ever sent over the network. Users installing via APK sideload will see this permission listed under App Info.
 - BootReceiver fires only after first user unlock (FBE): `ACTION_BOOT_COMPLETED` is not delivered until credential-protected storage is accessible. If the device reboots and the user has not unlocked it (e.g. during an event), Red Rocket is not re-initialized until they do. `LOCKED_BOOT_COMPLETED` would fire earlier but cannot access Room DB — requires directBootAware + device-protected storage migration to fix.
 - Gson schema evolution: importing a backup made with an older app version silently fills missing fields with JVM defaults (false/null/0). No migration logic exists; schema additions are backwards-compatible today but are not guaranteed to be.
@@ -18,6 +23,9 @@ Tracks known bugs, edge cases, and unresolved issues.
 
 ## FIXED ISSUES (pending stable confirmation)
 
+- **[HIGH] EmergencyApp.kt / BootReceiver.kt / MainActivity.kt - messages still unsent when the phone rebooted, or the app crashed or was updated, stayed unsent until the next send** → `resumeUnsent()` continues them when the phone starts, after an app update and when the app is opened. Messages more than 4 hours old are not sent, and a notification says so
+- **[HIGH] SmsResponseReceiver.kt / SmsSender.kt - replies to a text that only went out after hours of retrying were ignored, because the listening window counted from the start of the send** → each delivered text restarts the window (`extendListening`)
+- **[MEDIUM] MainViewModel.kt - closing the app right after Stop could leave the stopped messages saved on disk** → the clean-up runs outside the screen's lifetime
 - **[HIGH] LazarusRetrySystem.kt - retrying ended after 5 failed passes (about 75 seconds of waiting), too short for a network outage** → messages are retried for 4 hours, with waits growing from 5 seconds to 5 minutes; new messages interrupt a wait
 - **[HIGH] EmergencySendingService.kt - with the screen off, waits between retries could stand still until something else woke the phone** → `SendWakeLock` keeps the phone awake while sending and sets an alarm for long waits
 - **[HIGH] SmsSender.kt - a text Android confirmed more than 30 seconds later was sent again by the next retry** → `MessageQueueManager.confirmLate` removes it from the retry queue

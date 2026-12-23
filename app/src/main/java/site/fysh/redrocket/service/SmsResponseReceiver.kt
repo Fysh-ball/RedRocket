@@ -157,6 +157,24 @@ class SmsResponseReceiver : BroadcastReceiver() {
             }
         }
 
+        /**
+         * Call when a text was sent. Retries can go on for hours, longer than the listening window, and
+         * a contact reached late must still be heard. Keeps per-contact state, and does nothing if the
+         * user stopped listening.
+         */
+        fun extendListening() {
+            val now = System.currentTimeMillis()
+            synchronized(SmsResponseReceiver::class.java) {
+                if (listenStartTime == 0L || now - listenStartTime < EXTEND_MIN_INTERVAL_MS) return
+                listenStartTime = now
+                _listenStartTimeFlow.value = now
+                prefs?.edit()?.putLong(KEY_LISTEN_START, now)?.apply()
+            }
+        }
+
+        /** Keeps a large send from saving the window once per text. */
+        private const val EXTEND_MIN_INTERVAL_MS = 60_000L
+
         fun isListening(): Boolean {
             if (listenStartTime == 0L) return false
             return System.currentTimeMillis() - listenStartTime < globalListenWindowMs

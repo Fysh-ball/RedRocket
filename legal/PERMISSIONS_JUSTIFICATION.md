@@ -74,7 +74,8 @@ fully functional without either.
 
 ### RECEIVE_BOOT_COMPLETED
 - **Why needed**: Restarts monitoring after a reboot, so protection does not
-  silently lapse until the user next opens the app.
+  silently lapse until the user next opens the app. Also continues sending
+  emergency messages the reboot cut off, if they are less than 4 hours old.
 
 ### POST_NOTIFICATIONS
 - **Why needed**: The foreground-service notification Android requires, plus the

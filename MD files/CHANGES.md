@@ -15,6 +15,9 @@ Not yet tested on a device.
 - ScenarioDao.kt / MainViewModel.kt: locks only ended while the app was open, and the 4 hours restarted at each launch. Fix: the end time is stored in `unlockAt` (database version 13) and checked before every send; manual locks now stay until the user unlocks.
 - SmsResponseReceiver.kt: "I don't need help" and similar replies counted as urgent. Fix: `NEGATED_HELP`; unclear replies still count as urgent.
 - FalseAlarmDetector.kt: AMBER alerts could trigger scenarios. Fix: AMBER block restored as Step 0; AMBER keyword presets removed.
+- EmergencyApp.kt / BootReceiver.kt / MainActivity.kt: messages still unsent when the phone rebooted, or the app crashed or was updated, stayed unsent until the next send. Fix: `resumeUnsent()` continues them when the phone starts, after an app update and when the app is opened. Messages more than 4 hours old are not sent, and a notification says so.
+- SmsResponseReceiver.kt / SmsSender.kt: replies to a text that only went out after hours of retrying were ignored, because the listening window counted from the start of the send. Fix: each delivered text restarts the window (`extendListening`).
+- MainViewModel.kt: closing the app right after Stop could leave the stopped messages saved on disk. Fix: the clean-up runs outside the screen's lifetime.
 
 ### Added
 - Setting "Send on Test Alerts" (off by default): official test alerts text the contacts for real, marked TEST ONLY, without locking the scenario.
