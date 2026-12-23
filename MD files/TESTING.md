@@ -189,6 +189,15 @@ Test each FalseAlarmDetector step:
 - Messages eventually deliver on retry → success count increments
 - Status notification updates per message state
 
+**Resuming after a restart** (start a send in airplane mode, then):
+- Reboot, unlock, airplane mode off → messages go out without opening the app
+- Same on Android 15+ without the battery exemption → "messages NOT sent yet" notification; tapping it sends
+- Install an update over the app → messages go out
+- Force Stop, then open the app → messages go out
+- Press Stop, then reboot → nothing is sent
+- Reboot, unlock more than 4 hours after the send → nothing is sent, "Emergency messages were NOT sent" notification
+- Each contact gets the text once
+
 ---
 
 ## 8. UI / UX
@@ -282,6 +291,7 @@ Test each FalseAlarmDetector step:
 - [ ] AMBER alerts never trigger
 - [ ] "This is not a test" always triggers
 - [ ] Lazarus retries for 4 hours with Keep Trying ON
+- [ ] Unsent messages resume after a reboot, and those over 4 hours old do not
 - [ ] Adaptive state transitions work correctly
 - [ ] Captcha required for every force send after the first
 - [ ] Abuse lockout activates at 100 points

@@ -61,6 +61,9 @@ data class QueueStatus(
     val processed = failedCount + successCount
 }
 
+/** Outcome of [MessageQueueManager.restoreFromDisk]: messages queued again, and messages too old to send. */
+data class RestoreResult(val restored: Int = 0, val expired: Int = 0)
+
 /**
  * Thread-safe manager for emergency message queues.
  * Exposes queueStatusFlow: StateFlow<QueueStatus> so observers can react to state
@@ -434,55 +437,69 @@ class MessageQueueManager(private val pendingDao: PendingMessageDao? = null) {
     }
 
     /**
-     * Restores pending and retry messages from Room into the in-memory queues.
-     * Called on every service start to recover messages left unsent by a dead process.
+     * Loads messages a dead process left unsent (reboot, crash, app update) into the in-memory queues.
      * enqueueScenario() writes the same rows for messages that are already in memory, so rows this
      * process has loaded before are skipped - otherwise every contact would be messaged twice.
+     *
+     * Rows queued at or before [queuedBefore] are marked failed instead: an old alert must not go out
+     * as if it were new. Test rows are deleted, since nobody is waiting for them.
      */
-    suspend fun restoreFromDisk() {
-        val dao = pendingDao ?: return
-        persistMutex.withLock {
+    suspend fun restoreFromDisk(queuedBefore: Long = Long.MIN_VALUE): RestoreResult {
+        val dao = pendingDao ?: return RestoreResult()
+        return persistMutex.withLock {
             try {
-                val pending = dao.getPending().filter { it.id !in knownRowIds }
-                val retries = dao.getRetries().filter { it.id !in knownRowIds }
-                if (pending.isEmpty() && retries.isEmpty()) return
+                val (tests, unsent) = (dao.getPending() + dao.getRetries())
+                    .filter { it.id !in knownRowIds }
+                    .partition { isTestScenario(it.scenarioId) }
+                val (expired, fresh) = unsent.partition { it.createdAt <= queuedBefore }
 
-                mutex.withLock {
-                    pending.forEach { pm ->
-                        primaryQueue.add(
-                            MessageTask(
-                                recipient = Recipient(pm.recipientName, pm.recipientPhone),
-                                message = pm.message,
-                                scenarioId = pm.scenarioId,
-                                retryCount = pm.retryCount,
-                                addedAt = pm.createdAt,
-                                persistenceId = pm.id,
-                                generation = generation
+                if (fresh.isNotEmpty()) {
+                    mutex.withLock {
+                        fresh.forEach { pm ->
+                            val queue = if (pm.status == "RETRY") retryQueue else primaryQueue
+                            queue.add(
+                                MessageTask(
+                                    recipient = Recipient(pm.recipientName, pm.recipientPhone),
+                                    message = pm.message,
+                                    scenarioId = pm.scenarioId,
+                                    retryCount = pm.retryCount,
+                                    addedAt = pm.createdAt,
+                                    persistenceId = pm.id,
+                                    generation = generation
+                                )
                             )
-                        )
+                        }
+                        totalEnqueued += fresh.size
+                        emitStatus()
                     }
-                    retries.forEach { pm ->
-                        retryQueue.add(
-                            MessageTask(
-                                recipient = Recipient(pm.recipientName, pm.recipientPhone),
-                                message = pm.message,
-                                scenarioId = pm.scenarioId,
-                                retryCount = pm.retryCount,
-                                addedAt = pm.createdAt,
-                                persistenceId = pm.id,
-                                generation = generation
-                            )
-                        )
-                    }
-                    totalEnqueued += pending.size + retries.size
-                    emitStatus()
+                    fresh.forEach { knownRowIds.add(it.id) }
+                    Log.i(TAG, "Restored ${fresh.size} unsent message(s) from disk.")
                 }
-                pending.forEach { knownRowIds.add(it.id) }
-                retries.forEach { knownRowIds.add(it.id) }
-                Log.i(TAG, "Restored ${pending.size} pending + ${retries.size} retry messages from disk.")
+
+                // After the queues are filled: a database error here must not hold back fresh messages
+                try {
+                    expired.forEach { dao.markFailed(it.id) }
+                    tests.forEach { dao.delete(it.id) }
+                } catch (e: Exception) {
+                    Log.e(TAG, "Failed to clean up old persisted messages", e)
+                }
+                if (expired.isNotEmpty()) Log.w(TAG, "${expired.size} unsent message(s) too old to send.")
+                RestoreResult(fresh.size, expired.size)
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to restore messages from disk", e)
+                RestoreResult()
             }
         }
+    }
+
+    companion object {
+        /** Prefix of the scenario id used by Settings > test message. */
+        const val TEST_SEND_PREFIX = "test-send-"
+        /** Scenario id used by the developer load test. */
+        const val LOAD_TEST_ID = "debug_scenario"
+
+        /** True for messages that belong to a test, not to one of the user's scenarios. */
+        fun isTestScenario(scenarioId: String) =
+            scenarioId.startsWith(TEST_SEND_PREFIX) || scenarioId == LOAD_TEST_ID
     }
 }

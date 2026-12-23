@@ -131,4 +131,71 @@ class MessageQueueManagerTest {
         queue.enqueueScenario(people, "msg", "s3")
         assertFalse(queue.isLifeThreatening)
     }
+
+    private suspend fun row(scenarioId: String, createdAt: Long, status: String = "PENDING") =
+        dao.insert(PendingMessage(recipientName = "A", recipientPhone = "5551234567", message = "msg",
+            scenarioId = scenarioId, status = status, createdAt = createdAt))
+
+    /** A phone switched on days later must not text an old alert as if it were happening now. */
+    @Test
+    fun `restore does not send messages that are too old`() = runBlocking {
+        val old = row("s1", createdAt = 1_000)
+        val oldRetry = row("s1", createdAt = 999, status = "RETRY")
+        row("s2", createdAt = 1_001)
+        row("s2", createdAt = 1_002, status = "RETRY")
+
+        assertEquals(RestoreResult(restored = 2, expired = 2), queue.restoreFromDisk(queuedBefore = 1_000))
+
+        val status = queue.getDetailedStatus()
+        assertEquals(1, status.primarySize)
+        assertEquals(1, status.retrySize)
+        assertEquals(2, status.totalEnqueued)
+        assertEquals("FAILED", dao.rows[old]!!.status)
+        assertEquals("FAILED", dao.rows[oldRetry]!!.status)
+        // Reported once, so the user is not told again on every start
+        assertEquals(0, MessageQueueManager(dao).restoreFromDisk(queuedBefore = 1_000).expired)
+    }
+
+    /** Right after a reboot the clock can still be behind, so a message can seem to be from the future. */
+    @Test
+    fun `restore keeps messages when the clock is behind`() = runBlocking {
+        row("s1", createdAt = 5_000)
+        assertEquals(1, queue.restoreFromDisk(queuedBefore = -9_000).restored)
+    }
+
+    @Test
+    fun `restore deletes test messages`() = runBlocking {
+        row(MessageQueueManager.TEST_SEND_PREFIX + "1", createdAt = 5_000)
+        row(MessageQueueManager.LOAD_TEST_ID, createdAt = 5_000, status = "RETRY")
+        assertEquals(RestoreResult(), queue.restoreFromDisk())
+        assertTrue(queue.isEmpty())
+        assertTrue(dao.rows.isEmpty())
+    }
+
+    /** The service restores while a test send is running in this process; that must not cancel it. */
+    @Test
+    fun `restore leaves a running test send alone`() = runBlocking {
+        queue.enqueueScenario(people.take(1), "msg", MessageQueueManager.TEST_SEND_PREFIX + "1")
+        queue.restoreFromDisk()
+        assertEquals(1, queue.getDetailedStatus().primarySize)
+        assertEquals(1, dao.rows.size)
+    }
+
+    @Test
+    fun `stopped messages do not come back after a restart`() = runBlocking {
+        queue.enqueueScenario(people, "msg", "s1")
+        queue.handleFailure(queue.nextTask()!!)
+        queue.hardReset()
+        assertEquals(RestoreResult(), MessageQueueManager(dao).restoreFromDisk())
+    }
+
+    /** The age counts from when the message was queued, not from the restart. */
+    @Test
+    fun `a restored retry is still given up on time`() = runBlocking {
+        row("s1", createdAt = 1_000, status = "RETRY")
+        queue.restoreFromDisk(queuedBefore = 500)
+        queue.moveRetriesToFailed(queuedBefore = 1_000)
+        assertFalse(queue.hasRetries())
+        assertEquals(1, queue.getDetailedStatus().failedCount)
+    }
 }

@@ -93,7 +93,7 @@ Transitions: 3 consecutive failures → SEQUENTIAL. 5 consecutive successes → 
 
 #### Lazarus retry system
 - Activates when primary queue exhausted but failures remain
-- Keeps retrying for 4 hours after a message was queued
+- Keeps retrying for 4 hours after a message was queued, also across a reboot, crash or app update
 - Pause between passes: 5 seconds, doubling to 5 minutes; back to 5 seconds after any success
 - Exits when the retry queue is empty or Keep Trying = OFF
 - Reminds the user to save battery, sooner and more strongly for life-threatening alerts

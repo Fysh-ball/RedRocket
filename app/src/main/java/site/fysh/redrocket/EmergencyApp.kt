@@ -13,6 +13,7 @@ import site.fysh.redrocket.service.SmsProvider
 import site.fysh.redrocket.service.SendWakeLock
 import site.fysh.redrocket.service.SmsSender
 import site.fysh.redrocket.service.SmsResponseReceiver
+import site.fysh.redrocket.utils.AppLogger
 import site.fysh.redrocket.utils.AppSettings
 import site.fysh.redrocket.utils.DebugSimulator
 import site.fysh.redrocket.utils.ForceSendAbuseTracker
@@ -27,6 +28,7 @@ import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /**
@@ -129,7 +131,46 @@ class EmergencyApp : Application() {
             SmsResponseReceiver.listenStartTimeFlow.collect { EmergencyWidget.pushUpdate(this@EmergencyApp) }
         }
 
+        appScope.launch { resumeUnsent() }
+
         Log.i("EmergencyApp", "Core messaging components initialized.")
+    }
+
+    /**
+     * Continues a send that a reboot, crash or app update cut off. Does nothing if nothing is unsent.
+     * If Android refuses to start the service, it shows a notification that sends when tapped.
+     */
+    suspend fun resumeUnsent() {
+        restoreUnsent()
+        if (!queueManager.isEmpty()) EmergencySendingService.startService(this)
+    }
+
+    /**
+     * Loads messages a dead process left unsent. Messages older than the retry window are not sent;
+     * the user is told instead.
+     */
+    suspend fun restoreUnsent() {
+        if (!BuildConfig.IS_PRODUCTION) {
+            // Mock messages must not go out for real because the debug setting has not loaded yet
+            try {
+                isDebugModeEnabled = settings.debugEnabled.first()
+            } catch (e: Exception) {
+                Log.e("EmergencyApp", "Could not read the debug setting", e)
+            }
+        }
+        val result = queueManager.restoreFromDisk(
+            queuedBefore = System.currentTimeMillis() - LazarusRetrySystem.RETRY_WINDOW_MS
+        )
+        if (result.restored > 0) {
+            AppLogger.log(database, appScope, "send_resumed",
+                "Resumed ${result.restored} unsent message(s) after a restart")
+            SmsResponseReceiver.startListening()
+        }
+        if (result.expired > 0) {
+            AppLogger.log(database, appScope, "send_expired",
+                "${result.expired} unsent message(s) were too old to send after a restart")
+            EmergencySendingService.notifyExpired(this, result.expired)
+        }
     }
 
     /**

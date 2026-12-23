@@ -93,6 +93,7 @@ class SmsSender(
             if (success) {
                 adaptiveController.reportResult(true)
                 queueManager.markSuccess(task)
+                listenForReply(task)
             } else {
                 adaptiveController.reportResult(false)
                 val lastErr = SmsDeliveryReceiver.lastErrorType
@@ -188,9 +189,16 @@ class SmsSender(
         lateScope.launch {
             val arrivedLate = withTimeoutOrNull(LATE_CONFIRM_MS) { confirmed.await() }
             forgetCallbacks()
-            if (arrivedLate == true) queueManager.confirmLate(task)
+            if (arrivedLate == true) {
+                queueManager.confirmLate(task)
+                listenForReply(task)
+            }
         }
         return false
+    }
+
+    private fun listenForReply(task: MessageTask) {
+        if (!MessageQueueManager.isTestScenario(task.scenarioId)) SmsResponseReceiver.extendListening()
     }
 
     private companion object {

@@ -143,7 +143,14 @@ Transitions:
 - Processes primary queue, then retry queue (Lazarus)
 - Updates notification per message: "Sending…", "Sent ✓", "Failed ✗", "Retrying…"
 - Stops automatically when all queues are empty
+- If Android refuses foreground priority, it keeps sending and shows a notification to tap
 - File: `service/EmergencySendingService.kt`
+
+### Resuming unsent messages
+- `EmergencyApp.resumeUnsent()` loads messages a dead process left in Room and starts the service; it does nothing when nothing is unsent
+- Called from `EmergencyApp.onCreate`, `BootReceiver` (reboot, app update) and `MainActivity.onResume`
+- Messages queued more than 4 hours ago are marked failed and the user is notified; test messages are deleted
+- Stop deletes the saved messages, so they never come back
 
 ### LazarusRetrySystem
 - Activated when primary queue exhausted but retry queue has failures

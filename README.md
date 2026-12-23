@@ -34,7 +34,7 @@ You set up scenarios in advance. Each scenario has keywords that trigger it, and
 Each scenario can have Activation Keywords (words that must match for it to fire) and Block Phrases (words that cancel a trigger even if the keywords match, like "this is a test"). Tap a preset to add a whole category at once. Tap it again to remove it.
 
 **Adaptive delivery**
-Messages go out in parallel by default. If the network is struggling and sends start failing, it drops to sequential mode and eventually enters Lazarus retry mode, which keeps retrying until everything goes through. You can set it to keep trying indefinitely.
+Messages go out in parallel by default. If the network is struggling and sends start failing, it drops to sequential mode and eventually enters Lazarus retry mode, which keeps retrying failed messages. Messages are retried for up to 4 hours, and unsent ones resume after a reboot or crash.
 
 **Two-way responses**
 After sending, Red Rocket listens for replies. Contacts reply with 1 (safe), 2 (safe but wants updates), or 3 (emergency). The dashboard tracks who responded, what they said, and who still hasn't replied.

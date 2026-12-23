@@ -20,6 +20,9 @@ class EmergencySendingService : Service() {
     @Volatile private var processingJob: Job? = null
     @Volatile private var notificationJob: Job? = null
 
+    /** True if Android refused foreground priority, so sending can be cut off at any time. */
+    @Volatile private var foregroundRefused = false
+
     /** Newest startId delivered - see stopSelfResult() use in processQueue(). */
     @Volatile private var latestStartId = 0
 
@@ -27,6 +30,8 @@ class EmergencySendingService : Service() {
         private const val CHANNEL_ID = "emergency_sending_channel"
         const val ACTION_STOP = "site.fysh.redrocket.STOP_SENDING"
         private const val NOTIFICATION_ID = 1
+        private const val REFUSED_NOTIFICATION_ID = NOTIFICATION_ID + 2
+        private const val EXPIRED_NOTIFICATION_ID = NOTIFICATION_ID + 3
         @Volatile var isRunning = false
             private set
 
@@ -65,9 +70,40 @@ class EmergencySendingService : Service() {
                     .setContentIntent(tapToSend)
                     .build()
                 context.getSystemService(NotificationManager::class.java)
-                    ?.notify(NOTIFICATION_ID + 2, notification)
+                    ?.notify(REFUSED_NOTIFICATION_ID, notification)
             } catch (e: Exception) {
                 Log.e("EmergencySendingService", "Could not show the send-blocked notification", e)
+            }
+        }
+
+        private fun cancelStartRefused(context: Context) {
+            context.getSystemService(NotificationManager::class.java)?.cancel(REFUSED_NOTIFICATION_ID)
+        }
+
+        /** Tells the user that [count] messages were found after a restart but are too old to send. */
+        fun notifyExpired(context: Context, count: Int) {
+            try {
+                val hours = LazarusRetrySystem.RETRY_WINDOW_MS / 3_600_000L
+                val text = "$count unsent message(s) from over $hours hours ago were found after a restart " +
+                    "and were not sent. If you still need help, open Red Rocket and send again."
+                val openApp = PendingIntent.getActivity(
+                    context, 4, Intent(context, site.fysh.redrocket.ui.MainActivity::class.java),
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+                )
+                val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+                    .setContentTitle("Emergency messages were NOT sent")
+                    .setContentText(text)
+                    .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+                    .setSmallIcon(android.R.drawable.ic_dialog_alert)
+                    .setPriority(NotificationCompat.PRIORITY_HIGH)
+                    .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                    .setAutoCancel(true)
+                    .setContentIntent(openApp)
+                    .build()
+                context.getSystemService(NotificationManager::class.java)
+                    ?.notify(EXPIRED_NOTIFICATION_ID, notification)
+            } catch (e: Exception) {
+                Log.e("EmergencySendingService", "Could not show the expired-messages notification", e)
             }
         }
 
@@ -89,6 +125,7 @@ class EmergencySendingService : Service() {
         fun stopService(context: Context) {
             val intent = Intent(context, EmergencySendingService::class.java)
             context.stopService(intent)
+            cancelStartRefused(context)
         }
     }
 
@@ -106,9 +143,14 @@ class EmergencySendingService : Service() {
         latestStartId = startId
         try {
             startForeground(NOTIFICATION_ID, notification)
+            foregroundRefused = false
+            cancelStartRefused(this)
         } catch (e: Exception) {
-            // A START_STICKY restart happens in the background, where Android 12+ may refuse this.
+            // A START_STICKY restart happens in the background, where Android 12+ may refuse this, and
+            // Android 15+ refuses it after a reboot without a battery-optimization exemption.
             // Keep going: sending without foreground priority beats crashing with messages queued.
+            // processQueue() offers the user a notification to tap in case Android cuts it off.
+            foregroundRefused = true
             Log.e(TAG, "startForeground refused - continuing without foreground priority", e)
         }
 
@@ -126,6 +168,7 @@ class EmergencySendingService : Service() {
             val app = application as EmergencyApp
             serviceScope.launch {
                 app.queueManager.clearQueue()
+                cancelStartRefused(this@EmergencySendingService)
                 stopSelfResult(startId)  // a newer send that arrived meanwhile keeps the service alive
             }
             return START_NOT_STICKY
@@ -180,7 +223,7 @@ class EmergencySendingService : Service() {
 
     private suspend fun processQueue(app: EmergencyApp) {
         // Restore any messages persisted to Room before process death
-        app.queueManager.restoreFromDisk()
+        app.restoreUnsent()
 
         // Wait up to 2s for the queue to be populated (guards against start-before-enqueue race)
         var waitMs = 0
@@ -195,6 +238,9 @@ class EmergencySendingService : Service() {
         if (initStatus.primarySize == 0 && initStatus.retrySize == 0 && initStatus.totalEnqueued == 0) {
             Log.w(TAG, "Queue is empty after 2s wait - stopping service")
             if (stopSelfResult(latestStartId)) return
+        }
+        if (foregroundRefused && initStatus.remaining > 0) {
+            notifyStartRefused(this, Intent(this, EmergencySendingService::class.java))
         }
         Log.d(TAG, "Starting queue processing loop")
         while (serviceScope.isActive) {
@@ -245,6 +291,7 @@ class EmergencySendingService : Service() {
                 status.totalEnqueued > 0 && status.remaining == 0 -> {
                     Log.i(TAG, "All ${status.totalEnqueued} messages processed. Service stopping.")
                     app.queueManager.updateCurrentMessageStatus(null)
+                    cancelStartRefused(this)
 
                     // False when another start arrived after this batch was counted. Stopping anyway
                     // would destroy the service under the new messages.

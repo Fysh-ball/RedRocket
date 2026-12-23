@@ -39,7 +39,7 @@ class DebugSimulator(
             val app = context.applicationContext as EmergencyApp
             app.adaptiveController.reset()
             app.rateLimiter.reset()
-            queueManager.enqueueScenario(dummyRecipients, "MOCK DEBUG MESSAGE", "debug_scenario")
+            queueManager.enqueueScenario(dummyRecipients, "MOCK DEBUG MESSAGE", MessageQueueManager.LOAD_TEST_ID)
 
             // Start the foreground service to process the queue and show notifications
             EmergencySendingService.startService(context)
