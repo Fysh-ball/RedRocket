@@ -195,11 +195,11 @@ class EmergencySendingService : Service() {
                     )
 
                     val statusText = when {
-                        status.totalEnqueued == 0 -> "Preparing messages…"
-                        status.primarySize > 0 -> "Sending messages…"
-                        status.retrySize > 0 -> "Lazarus Mode: Retrying failures…"
-                        status.processed > 0 && status.remaining == 0 -> "Message delivery complete"
-                        else -> "System active"
+                        status.totalEnqueued == 0 -> "Getting ready"
+                        status.primarySize > 0 -> "Sending texts"
+                        status.retrySize > 0 -> "Trying again"
+                        status.processed > 0 && status.remaining == 0 -> "Texts sent"
+                        else -> "Sending texts"
                     }
 
                     updateNotification(statusText, status, state)
@@ -345,7 +345,12 @@ class EmergencySendingService : Service() {
         val isDone = status != null && status.totalEnqueued > 0 && status.remaining == 0
 
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle(if (isDone) "Messages Sent" else "Emergency Message System Active")
+            .setContentTitle(when {
+                isDone && status.successCount == 0 -> "Nothing was sent"
+                isDone -> "Texts sent"
+                sendState == SendState.LAZARUS -> "Trying again"
+                else -> "Sending texts"
+            })
             .setSmallIcon(android.R.drawable.ic_dialog_alert)
             .setOngoing(!isDone)
             .setOnlyAlertOnce(true)
@@ -359,7 +364,7 @@ class EmergencySendingService : Service() {
         if (!isDone) {
             builder.addAction(
                 android.R.drawable.ic_menu_close_clear_cancel,
-                "STOP SENDING",
+                "Stop",
                 stopPendingIntent
             )
         }
@@ -368,17 +373,11 @@ class EmergencySendingService : Service() {
             val total = status.totalEnqueued
             val completed = status.successCount + status.failedCount
 
-            val stateName = when (sendState) {
-                SendState.MULTI_THREADED -> "Multi-threaded"
-                SendState.SEQUENTIAL -> "Sequential"
-                SendState.LAZARUS -> "Lazarus Retry"
-                else -> "Active"
-            }
-
             val text = when {
-                isDone -> "Complete - ${status.successCount} sent, ${status.failedCount} failed"
-                total == 0 -> "Preparing messages…"
-                else -> "$completed / $total  •  Mode: $stateName"
+                isDone && status.failedCount == 0 -> "${status.successCount} sent"
+                isDone -> "${status.successCount} sent, ${status.failedCount} failed"
+                total == 0 -> "Getting ready"
+                else -> "${status.successCount} of $total sent"
             }
 
             val advice = if (isDone) null else (application as EmergencyApp).lazarusSystem.batteryAdvice()

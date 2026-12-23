@@ -1,18 +1,20 @@
 package site.fysh.redrocket.ui
 
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.text.format.DateFormat
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.*
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.core.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.clickable
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Inbox
+import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.*
@@ -21,70 +23,64 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
+import kotlinx.coroutines.delay
 import site.fysh.redrocket.model.LogEntry
 import site.fysh.redrocket.model.PastAlert
 import site.fysh.redrocket.model.Recipient
 import site.fysh.redrocket.model.ResponseRecord
 import site.fysh.redrocket.model.Scenario
 import site.fysh.redrocket.service.SmsResponseReceiver
+import site.fysh.redrocket.ui.theme.SafeGreen
+import site.fysh.redrocket.ui.theme.UpdatesBlue
 import site.fysh.redrocket.util.RegionSettings
 import site.fysh.redrocket.util.normalizePhone
-import kotlinx.coroutines.delay
-import java.text.SimpleDateFormat
 import java.util.Date
-import java.util.Locale
 import java.util.concurrent.TimeUnit
 
-private fun timeAgo(millis: Long): String {
-    val diff = System.currentTimeMillis() - millis
+/** Most rows an opened Logs or Alert history section shows. */
+private const val MAX_HISTORY_ROWS = 20
+
+private fun timeAgo(millis: Long, now: Long): String {
+    val diff = now - millis
     return when {
         diff < 60_000 -> "just now"
         diff < 3_600_000 -> "${TimeUnit.MILLISECONDS.toMinutes(diff)} min ago"
         diff < 86_400_000 -> "${TimeUnit.MILLISECONDS.toHours(diff)} hr ago"
-        else -> "${TimeUnit.MILLISECONDS.toDays(diff)} day(s) ago"
+        else -> "${count(TimeUnit.MILLISECONDS.toDays(diff).toInt(), "day", "days")} ago"
     }
 }
 
-/**
- * Shared dashboard across ALL scenarios.
- * Shows:
- *   Section 1 - Active Response System (responses/status per scenario)
- *   Section 2 - Logs (recent system events)
- *   Section 3 - Alert History (past triggered alerts)
- */
+/** Date and time in the reader's own language and 12- or 24-hour setting. */
+private fun dateTime(context: Context, millis: Long): String {
+    val date = Date(millis)
+    return "${DateFormat.getMediumDateFormat(context).format(date)}, ${DateFormat.getTimeFormat(context).format(date)}"
+}
+
+private class PendingClear(val title: String, val text: String, val onConfirm: () -> Unit)
+
+/** Who has replied, across all scenarios, then the logs and the alerts seen so far. */
 @Composable
 fun ResponseDashboard(
     allScenarios: List<Scenario>,
     responses: List<ResponseRecord>,
     logs: List<LogEntry>,
     pastAlerts: List<PastAlert>,
-    onDismiss: () -> Unit,
+    isWatching: Boolean,
+    onOpenAlertSystem: () -> Unit,
     onClearResponses: () -> Unit,
     onClearLogs: () -> Unit,
     onClearPastAlerts: () -> Unit,
-    onStopListening: () -> Unit = {},
-    inlineMode: Boolean = false
+    onStopListening: () -> Unit
 ) {
-    val configuration = LocalConfiguration.current
-    val screenWidth = configuration.screenWidthDp.dp
-
     // Same region-aware matching the reply receiver uses, so "07…" and "+44 7…" are one person here too.
     val region = RegionSettings.effectiveRegion
-
-    // Merge ALL recipients from ALL scenarios (all groups), dedup by normalized phone
-    val recipients = remember(allScenarios, region) {
-        allScenarios
-            .flatMap { it.allRecipients() }
-            .distinctBy { normalizePhone(it.phoneNumber, region) }
-    }
 
     val responseMap = remember(responses, region) {
         responses
@@ -92,843 +88,403 @@ fun ResponseDashboard(
             .distinctBy { normalizePhone(it.phoneNumber, region) }
             .associateBy { normalizePhone(it.phoneNumber, region) }
     }
+    // Everyone in every scenario once, the most urgent reply first and those yet to reply last
+    val people = remember(allScenarios, responseMap, region) {
+        allScenarios
+            .flatMap { it.allRecipients() }
+            .distinctBy { normalizePhone(it.phoneNumber, region) }
+            .map { it to responseMap[normalizePhone(it.phoneNumber, region)] }
+            .sortedByDescending { it.second?.responseCode ?: 0 }
+    }
+    val repliedCount = people.count { it.second != null }
 
-    val totalCount = recipients.size
-    val respondedCount = recipients.count { r -> responseMap.containsKey(normalizePhone(r.phoneNumber, region)) }
-    val safeCount = recipients.count { responseMap[normalizePhone(it.phoneNumber, region)]?.responseCode == 1 }
-    val updatesCount = recipients.count { responseMap[normalizePhone(it.phoneNumber, region)]?.responseCode == 2 }
-    val urgentCount = recipients.count { responseMap[normalizePhone(it.phoneNumber, region)]?.responseCode == 3 }
-    val progressFraction = if (totalCount > 0) respondedCount.toFloat() / totalCount else 0f
+    // Driven by StateFlow, so it follows startListening()/stopListening() at once, also after a restart.
+    val listenStartTime by SmsResponseReceiver.listenStartTimeFlow.collectAsState()
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(listenStartTime) {
+        while (true) {
+            now = System.currentTimeMillis()
+            delay(if (listenStartTime != 0L && SmsResponseReceiver.isListening()) 1000L else 30_000L)
+        }
+    }
+    val isListening = listenStartTime != 0L && SmsResponseReceiver.isListening()
 
-    // Contacts who were messaged but have not replied yet
-    val noResponseRecipients = remember(recipients, responseMap) {
-        recipients.filter { !responseMap.containsKey(normalizePhone(it.phoneNumber, region)) }
+    var logsExpanded by remember { mutableStateOf(false) }
+    var alertHistoryExpanded by remember { mutableStateOf(false) }
+    var pendingClear by remember { mutableStateOf<PendingClear?>(null) }
+
+    LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp)) {
+        item {
+            Text(
+                "Dashboard",
+                style = MaterialTheme.typography.headlineSmall,
+                modifier = Modifier.padding(bottom = 16.dp).semantics { heading() }
+            )
+        }
+
+        if (isListening) {
+            item { ListeningCard(now - listenStartTime, onStopListening) }
+        }
+
+        when {
+            people.isEmpty() -> item {
+                EmptyCard(
+                    title = "Nobody to hear from yet",
+                    text = "Replies show up here.",
+                    action = "Add people",
+                    onAction = onOpenAlertSystem
+                )
+            }
+            repliedCount == 0 && !isListening -> item {
+                if (isWatching) StandbyCard(people.size)
+                else EmptyCard(
+                    title = "Not watching for alerts",
+                    text = "Notification access is off.",
+                    action = "Go to Alert System",
+                    onAction = onOpenAlertSystem
+                )
+            }
+            else -> {
+                item { ReplyTally(people.mapNotNull { it.second?.responseCode }, people.size) }
+                items(people, key = { normalizePhone(it.first.phoneNumber, region) }) { (recipient, response) ->
+                    PersonRow(recipient, response, now)
+                }
+            }
+        }
+
+        if (responses.isNotEmpty()) {
+            item {
+                TextButton(
+                    onClick = {
+                        pendingClear = PendingClear(
+                            "Clear all replies?",
+                            "This can't be undone.",
+                            onClearResponses
+                        )
+                    },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) { Text("Clear replies") }
+            }
+        }
+
+        // Section contents fade only: animating their height makes the list jump
+        item {
+            Spacer(Modifier.height(16.dp))
+            HistoryHeader("Logs", logs.size, logsExpanded, { logsExpanded = !logsExpanded }) {
+                pendingClear = PendingClear("Clear the logs?", "This can't be undone.", onClearLogs)
+            }
+        }
+        item {
+            AnimatedVisibility(visible = logsExpanded, enter = fadeIn(), exit = fadeOut()) {
+                HistoryList(logs, "Nothing yet") { LogRow(it) }
+            }
+        }
+        item {
+            HistoryHeader("Alert history", pastAlerts.size, alertHistoryExpanded, { alertHistoryExpanded = !alertHistoryExpanded }) {
+                pendingClear = PendingClear("Clear the alert history?", "This can't be undone.", onClearPastAlerts)
+            }
+        }
+        item {
+            AnimatedVisibility(visible = alertHistoryExpanded, enter = fadeIn(), exit = fadeOut()) {
+                HistoryList(pastAlerts, "No alerts yet") { AlertRow(it) }
+            }
+        }
     }
 
-    // Pulsing animation for urgent — slow breathing (1800ms tween = 3.6s cycle, ~0.28 Hz)
-    // and narrowed alpha range (0.75..1.0) to stay well below the photosensitive
-    // epilepsy 3 Hz threshold while still attracting attention.
-    val infiniteTransition = rememberInfiniteTransition(label = "urgentPulse")
-    val urgentAlpha by infiniteTransition.animateFloat(
+    pendingClear?.let { clear ->
+        AlertDialog(
+            onDismissRequest = { pendingClear = null },
+            title = { Text(clear.title) },
+            text = { Text(clear.text) },
+            confirmButton = { TextButton(onClick = { pendingClear = null; clear.onConfirm() }) { Text("Clear") } },
+            dismissButton = { TextButton(onClick = { pendingClear = null }) { Text("Keep") } }
+        )
+    }
+}
+
+@Composable
+private fun ListeningCard(elapsed: Long, onStop: () -> Unit) {
+    val seconds = TimeUnit.MILLISECONDS.toSeconds(elapsed.coerceAtLeast(0))
+    val time = if (seconds >= 3600) "%d:%02d:%02d".format(seconds / 3600, seconds % 3600 / 60, seconds % 60)
+               else "%02d:%02d".format(seconds / 60, seconds % 60)
+    Surface(
+        modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp),
+        shape = MaterialTheme.shapes.large,
+        color = SafeGreen.copy(alpha = 0.12f),
+        contentColor = MaterialTheme.colorScheme.onSurface
+    ) {
+        Row(Modifier.padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Listening for replies", style = MaterialTheme.typography.titleMedium)
+                Text(time, style = MaterialTheme.typography.bodyMedium)
+            }
+            TextButton(
+                onClick = onStop,
+                modifier = Modifier.heightIn(min = 48.dp),
+                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurface)
+            ) { Text("Stop listening") }
+        }
+    }
+}
+
+@Composable
+private fun StandbyCard(peopleCount: Int) {
+    val pulse by rememberInfiniteTransition(label = "standby").animateFloat(
+        initialValue = 0.4f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(1800), RepeatMode.Reverse),
+        label = "standbyPulse"
+    )
+    Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surface) {
+        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Box(
+                    Modifier
+                        .size(14.dp)
+                        .graphicsLayer { alpha = pulse }
+                        .background(SafeGreen, CircleShape)
+                )
+                Text("On standby", style = MaterialTheme.typography.titleLarge)
+            }
+            Text(
+                "Replies from ${count(peopleCount, "contact", "contacts")} show up here.",
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+private fun EmptyCard(title: String, text: String, action: String, onAction: () -> Unit) {
+    Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surface) {
+        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(title, style = MaterialTheme.typography.titleLarge)
+            Text(text, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.height(4.dp))
+            Button(
+                onClick = onAction,
+                shape = MaterialTheme.shapes.medium,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)
+            ) { Text(action) }
+        }
+    }
+}
+
+/** How many said what, and how many are still to answer. */
+@Composable
+private fun ReplyTally(codes: List<Int>, total: Int) {
+    val urgent = codes.count { it == 3 }
+    Surface(
+        modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp),
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.surface
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            Row(Modifier.fillMaxWidth()) {
+                TallyNumber("Urgent", urgent, MaterialTheme.colorScheme.error, Modifier.weight(1f), pulse = urgent > 0)
+                TallyNumber("Want updates", codes.count { it == 2 }, UpdatesBlue, Modifier.weight(1.3f))
+                TallyNumber("Safe", codes.count { it == 1 }, SafeGreen, Modifier.weight(0.8f))
+            }
+            LinearProgressIndicator(
+                progress = { if (total > 0) codes.size.toFloat() / total else 0f },
+                modifier = Modifier.fillMaxWidth().height(8.dp).clip(MaterialTheme.shapes.small),
+                color = MaterialTheme.colorScheme.primary,
+                trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                gapSize = 0.dp,
+                drawStopIndicator = {}
+            )
+            Text(
+                "${codes.size} of $total replied",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+private fun TallyNumber(label: String, value: Int, color: Color, modifier: Modifier, pulse: Boolean = false) {
+    val scheme = MaterialTheme.colorScheme
+    // A slow 3.6 s breath, far below the 3 Hz that can trigger photosensitive epilepsy
+    val alpha = if (pulse) rememberInfiniteTransition(label = "urgent").animateFloat(
         initialValue = 0.75f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(tween(1800), RepeatMode.Reverse),
         label = "urgentAlpha"
-    )
-
-    val safeGreen = Color(0xFF4CAF50)
-    val updatesBlue = Color(0xFF2196F3)
-    val primaryColor = MaterialTheme.colorScheme.primary
-    val errorColor = MaterialTheme.colorScheme.error
-
-    // Listening state
-    // Driven by StateFlow - updates immediately on startListening()/stopListening() calls,
-    // even across process death (listenStartTime is persisted to SharedPreferences).
-    // isCurrentlyListening is derived directly from listenStartTime so it can never
-    // contradict the live StateFlow between ticker iterations.
-    val listenStartTime by SmsResponseReceiver.listenStartTimeFlow.collectAsState()
-    val isCurrentlyListening = listenStartTime != 0L && SmsResponseReceiver.isListening()
-    var listenElapsedText by remember { mutableStateOf("") }
-    // Ticker only updates the elapsed-text string; the listening flag is derived above.
-    LaunchedEffect(listenStartTime) {
-        if (listenStartTime == 0L) {
-            listenElapsedText = ""
-            return@LaunchedEffect
-        }
-        while (true) {
-            if (!SmsResponseReceiver.isListening()) {
-                listenElapsedText = ""
-                break
-            }
-            val elapsed = System.currentTimeMillis() - listenStartTime
-            val hrs = TimeUnit.MILLISECONDS.toHours(elapsed)
-            val mins = TimeUnit.MILLISECONDS.toMinutes(elapsed) % 60
-            val secs = TimeUnit.MILLISECONDS.toSeconds(elapsed) % 60
-            listenElapsedText = if (hrs > 0) "%d:%02d:%02d".format(hrs, mins, secs)
-                                else "%02d:%02d".format(mins, secs)
-            delay(1000)
-        }
-    }
-
-    // Status indicator
-    val highestSeverity = when {
-        urgentCount > 0 -> 3
-        updatesCount > 0 -> 2
-        safeCount > 0 -> 1
-        else -> 0
-    }
-
-    // Status indicator pulse — slowed from 400ms (~1.25 Hz) to 1400ms so even the
-    // highest severity is well below the photosensitive epilepsy 3 Hz threshold.
-    // Alpha range narrowed from 0.4..1.0 to 0.60..1.0 for gentler contrast.
-    val statusPulse by infiniteTransition.animateFloat(
-        initialValue = 0.60f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            tween(if (highestSeverity == 3) 1400 else 1800),
-            RepeatMode.Reverse
-        ),
-        label = "statusPulse"
-    )
-
-    // Date formatters
-    val timeFormat = remember { SimpleDateFormat("HH:mm:ss", Locale.getDefault()) }
-    val dateFormat = remember { SimpleDateFormat("MMM d, h:mm a", Locale.getDefault()) }
-
-    // Logs collapsed by default (user-controlled collapse per AGENTS.md)
-    var logsExpanded by remember { mutableStateOf(false) }
-    // Alert History collapsed by default - owned here so it survives inlineMode/dialog switches
-    var alertHistoryExpanded by remember { mutableStateOf(false) }
-
-    @Composable
-    fun DashboardContent() {
-        LazyColumn(modifier = Modifier.fillMaxSize()) {
-
-            // Drag handle (dialog mode only)
-            if (!inlineMode) {
-                item {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 10.dp, bottom = 4.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(width = 36.dp, height = 4.dp)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.15f))
-                        )
-                    }
-                }
-            }
-
-            // Tab header (inline mode only)
-            if (inlineMode) {
-                item {
-                    Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
-                        Text(
-                            "Dashboard",
-                            style = MaterialTheme.typography.headlineSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        HorizontalDivider(modifier = Modifier.padding(top = 6.dp))
-                    }
-                }
-            }
-
-            // Listening timer + Stop button
-            if (isCurrentlyListening) {
-                item {
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 4.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                        shape = RoundedCornerShape(10.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(start = 14.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    "Listening for responses",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                if (listenElapsedText.isNotEmpty()) {
-                                    Text(
-                                        listenElapsedText,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                }
-                            }
-                            TextButton(
-                                onClick = onStopListening,
-                                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
-                            ) {
-                                Text("Stop", fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Section 1: Active Response System
-            when {
-                recipients.isEmpty() -> {
-                    item {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 40.dp),
-                            verticalArrangement = Arrangement.Center,
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            Icon(
-                                Icons.Default.Inbox,
-                                contentDescription = null,
-                                modifier = Modifier.size(56.dp),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
-                            )
-                            Spacer(Modifier.height(12.dp))
-                            Text(
-                                "No recipients added",
-                                fontSize = 17.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Spacer(Modifier.height(6.dp))
-                            Text(
-                                "Add contacts to your scenario\nto track their responses",
-                                fontSize = 15.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-                                textAlign = TextAlign.Center
-                            )
-                        }
-                    }
-                }
-
-                respondedCount == 0 && !isCurrentlyListening -> {
-                    item {
-                        Surface(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 20.dp),
-                            shape = RoundedCornerShape(16.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                            tonalElevation = 0.dp
-                        ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 32.dp, horizontal = 24.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally
-                            ) {
-                                val standbyPulse by infiniteTransition.animateFloat(
-                                    initialValue = 0.4f,
-                                    targetValue = 0.9f,
-                                    animationSpec = infiniteRepeatable(tween(1200), RepeatMode.Reverse),
-                                    label = "standbyPulse"
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .size(20.dp)
-                                        .background(Color(0xFF4CAF50).copy(alpha = standbyPulse), CircleShape)
-                                )
-                                Spacer(Modifier.height(16.dp))
-                                Text(
-                                    "On Standby",
-                                    fontSize = 22.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Spacer(Modifier.height(8.dp))
-                                Text(
-                                    "${recipients.size} contact(s) ready",
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Spacer(Modifier.height(4.dp))
-                                Text(
-                                    "Monitoring for emergency alerts",
-                                    fontSize = 14.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-                                    textAlign = TextAlign.Center
-                                )
-                            }
-                        }
-                    }
-                }
-
-                else -> {
-                    item { Spacer(Modifier.height(14.dp)) }
-
-                    // Stat cards
-                    item {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            LargeStatCard(
-                                label = "Safe",
-                                count = safeCount,
-                                numColor = safeGreen,
-                                containerColor = safeGreen.copy(alpha = 0.1f),
-                                modifier = Modifier.weight(1f)
-                            )
-                            LargeStatCard(
-                                label = "Updates",
-                                count = updatesCount,
-                                numColor = updatesBlue,
-                                containerColor = updatesBlue.copy(alpha = 0.1f),
-                                modifier = Modifier.weight(1f)
-                            )
-                            LargeStatCard(
-                                label = "URGENT",
-                                count = urgentCount,
-                                numColor = errorColor.copy(alpha = if (urgentCount > 0) urgentAlpha else 1f),
-                                containerColor = errorColor.copy(alpha = if (urgentCount > 0) urgentAlpha * 0.15f else 0.07f),
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                    }
-
-                    item { Spacer(Modifier.height(12.dp)) }
-
-                    // Progress bar
-                    item {
-                        Surface(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp),
-                            shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.surface,
-                            tonalElevation = 1.dp
-                        ) {
-                            Column(modifier = Modifier.padding(14.dp)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Text(
-                                        "$respondedCount of $totalCount responded",
-                                        fontWeight = FontWeight.SemiBold,
-                                        fontSize = 15.sp,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                    Text(
-                                        "${(progressFraction * 100).toInt()}%",
-                                        fontSize = 15.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = primaryColor
-                                    )
-                                }
-                                Spacer(Modifier.height(8.dp))
-                                LinearProgressIndicator(
-                                    progress = { progressFraction },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(8.dp)
-                                        .clip(RoundedCornerShape(4.dp)),
-                                    color = primaryColor,
-                                    trackColor = MaterialTheme.colorScheme.surfaceVariant
-                                )
-                            }
-                        }
-                    }
-
-                    item { Spacer(Modifier.height(14.dp)) }
-
-                    // Recipients header
-                    item {
-                        Text(
-                            "Recipients (${recipients.size})",
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 15.sp,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.padding(horizontal = 16.dp)
-                        )
-                        Spacer(Modifier.height(4.dp))
-                    }
-
-                    // Recipient rows
-                    items(recipients) { recipient ->
-                        val normRecipient = normalizePhone(recipient.phoneNumber, region)
-                        val response = responseMap[normRecipient]
-                        Box(modifier = Modifier.padding(horizontal = 16.dp)) {
-                            RecipientRow(
-                                recipient = recipient,
-                                response = response,
-                                urgentAlpha = urgentAlpha,
-                                safeGreen = safeGreen,
-                                updatesBlue = updatesBlue,
-                                errorColor = errorColor
-                            )
-                        }
-                    }
-                }
-            }
-
-            // "No response" section — only shown when at least one recipient has been messaged
-            // but has not yet replied (relevant during an active listening window)
-            if (noResponseRecipients.isNotEmpty() && isCurrentlyListening) {
-                item {
-                    Spacer(Modifier.height(8.dp))
-                    androidx.compose.material3.Card(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp),
-                        shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp),
-                        colors = androidx.compose.material3.CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
-                        ),
-                        border = androidx.compose.foundation.BorderStroke(
-                            1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-                        )
-                    ) {
-                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(
-                                "Waiting for reply (${noResponseRecipients.size})",
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            // Cap visible rows so a 100+ recipient scenario doesn't synchronously
-                            // measure all rows on every recomposition (the parent is a single
-                            // LazyColumn item, so virtualisation does not apply inside this Column).
-                            val MAX_VISIBLE = 20
-                            val visible = noResponseRecipients.take(MAX_VISIBLE)
-                            visible.forEach { recipient ->
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    modifier = Modifier.padding(vertical = 2.dp)
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(8.dp)
-                                            .clip(androidx.compose.foundation.shape.CircleShape)
-                                            .background(MaterialTheme.colorScheme.outlineVariant)
-                                    )
-                                    Text(
-                                        recipient.name.ifBlank { recipient.phoneNumber },
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
-                            if (noResponseRecipients.size > MAX_VISIBLE) {
-                                Text(
-                                    "+ ${noResponseRecipients.size - MAX_VISIBLE} more",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Clear responses button
-            if (responses.isNotEmpty()) {
-                item {
-                    Spacer(Modifier.height(8.dp))
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp),
-                        horizontalArrangement = Arrangement.Center
-                    ) {
-                        TextButton(
-                            onClick = onClearResponses,
-                            colors = ButtonDefaults.textButtonColors(contentColor = errorColor)
-                        ) {
-                            Text("Clear Responses", fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
-                        }
-                    }
-                }
-            }
-
-            // Section 2: Logs (user-controlled collapsible per AGENTS.md)
-            item {
-                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp))
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        "Logs",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (logsExpanded && logs.isNotEmpty()) {
-                            TextButton(
-                                onClick = onClearLogs,
-                                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
-                            ) {
-                                Text("Clear", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                            }
-                        }
-                        TextButton(
-                            onClick = { logsExpanded = !logsExpanded },
-                            colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.primary)
-                        ) {
-                            Text(
-                                if (logsExpanded) "Collapse" else "Show (${logs.size})",
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 14.sp
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Logs content - fade in/out, no height animation to avoid LazyColumn scroll jump
-            item {
-                AnimatedVisibility(
-                    visible = logsExpanded,
-                    enter = fadeIn(),
-                    exit = fadeOut()
-                ) {
-                    Column(modifier = Modifier.padding(bottom = 4.dp)) {
-                        if (logs.isEmpty()) {
-                            Text(
-                                "No logs recorded yet.",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
-                            )
-                        } else {
-                            logs.take(20).forEach { entry ->
-                                Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 3.dp)) {
-                                    DashboardLogEntry(entry = entry, timeFormat = timeFormat)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Section 3: Alert History (collapsible)
-            item {
-                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp))
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        "Alert History",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (alertHistoryExpanded && pastAlerts.isNotEmpty()) {
-                            TextButton(
-                                onClick = onClearPastAlerts,
-                                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
-                            ) {
-                                Text("Clear", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                            }
-                        }
-                        TextButton(
-                            onClick = { alertHistoryExpanded = !alertHistoryExpanded },
-                            colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.primary)
-                        ) {
-                            Text(
-                                if (alertHistoryExpanded) "Collapse"
-                                else "Show (${pastAlerts.size})",
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 14.sp
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Alert History content - fade in/out (no height animation to avoid LazyColumn jump)
-            item {
-                AnimatedVisibility(
-                    visible = alertHistoryExpanded,
-                    enter = fadeIn(),
-                    exit = fadeOut()
-                ) {
-                    Column(modifier = Modifier.padding(bottom = 4.dp)) {
-                        if (pastAlerts.isEmpty()) {
-                            Text(
-                                "No alerts recorded yet.",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
-                            )
-                        } else {
-                            pastAlerts.take(20).forEach { alert ->
-                                Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
-                                    DashboardAlertCard(alert = alert, dateFormat = dateFormat)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            item { Spacer(Modifier.height(24.dp)) }
-        }
-    } // end DashboardContent
-
-    // Render inline (as tab) or as a bottom-sheet dialog
-    if (inlineMode) {
-        DashboardContent()
-    } else {
-        Dialog(
-            onDismissRequest = onDismiss,
-            properties = DialogProperties(usePlatformDefaultWidth = false)
-        ) {
-            Surface(
-                modifier = Modifier
-                    .width(screenWidth)
-                    .fillMaxHeight(0.93f)
-                    .padding(top = 28.dp),
-                shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
-                color = MaterialTheme.colorScheme.background,
-                tonalElevation = 0.dp
-            ) {
-                DashboardContent()
-            }
-        }
-    }
-}
-
-@Composable
-private fun LargeStatCard(
-    label: String,
-    count: Int,
-    numColor: Color,
-    containerColor: Color,
-    modifier: Modifier = Modifier
-) {
-    Surface(
-        modifier = modifier,
-        shape = RoundedCornerShape(14.dp),
-        color = containerColor
-    ) {
-        Column(
-            modifier = Modifier.padding(vertical = 14.dp, horizontal = 8.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Text(
-                count.toString(),
-                fontSize = 28.sp,
-                fontWeight = FontWeight.Bold,
-                color = numColor
-            )
-            Text(
-                label,
-                fontSize = 14.sp,
-                color = numColor.copy(alpha = 0.8f),
-                fontWeight = FontWeight.Medium
-            )
-        }
-    }
-}
-
-@Composable
-private fun RecipientRow(
-    recipient: Recipient,
-    response: ResponseRecord?,
-    urgentAlpha: Float,
-    safeGreen: Color,
-    updatesBlue: Color,
-    errorColor: Color
-) {
-    val (statusText, statusColor) = when (response?.responseCode) {
-        1 -> "Safe" to safeGreen
-        2 -> "Wants Updates" to updatesBlue
-        3 -> "URGENT" to errorColor.copy(alpha = urgentAlpha)
-        else -> "No response" to Color.Gray.copy(alpha = 0.5f)
-    }
-
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 4.dp),
-        shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = androidx.compose.foundation.BorderStroke(
-            0.5.dp,
-            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+    ) else null
+    Column(modifier.semantics(mergeDescendants = true) {}) {
+        Text(
+            value.toString(),
+            style = MaterialTheme.typography.displaySmall,
+            color = if (value > 0) color else scheme.onSurfaceVariant,
+            modifier = Modifier.graphicsLayer { this.alpha = alpha?.value ?: 1f }
         )
+        Text(label, style = MaterialTheme.typography.bodyMedium, color = if (value > 0) color else scheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun PersonRow(recipient: Recipient, response: ResponseRecord?, now: Long) {
+    val context = LocalContext.current
+    val scheme = MaterialTheme.colorScheme
+    val name = recipient.name.ifBlank { recipient.phoneNumber }
+    val (status, color, container) = when (response?.responseCode) {
+        1 -> Triple("Safe", SafeGreen, SafeGreen.copy(alpha = 0.12f))
+        2 -> Triple("Wants updates", UpdatesBlue, UpdatesBlue.copy(alpha = 0.12f))
+        3 -> Triple("Urgent", MaterialTheme.colorScheme.error, MaterialTheme.colorScheme.error.copy(alpha = 0.12f))
+        else -> Triple("No reply yet", scheme.onSurfaceVariant, Color.Transparent)
+    }
+    Surface(
+        modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+        shape = MaterialTheme.shapes.medium,
+        color = if (response?.responseCode == 3) container else scheme.surface,
+        contentColor = scheme.onSurface
     ) {
-        Row(modifier = Modifier.height(IntrinsicSize.Min)) {
-            Box(
-                modifier = Modifier
-                    .width(4.dp)
-                    .fillMaxHeight()
-                    .background(statusColor)
+        Row(
+            Modifier.heightIn(min = 64.dp).padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Column(Modifier.weight(1f).semantics(mergeDescendants = true) {}) {
+                Text(name, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                if (response != null) {
+                    Text(timeAgo(response.receivedAt, now), style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
+                }
+            }
+            Surface(shape = MaterialTheme.shapes.small, color = container, contentColor = color) {
+                Text(status, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
+            }
+            // Opens the phone app with the number filled in; nothing is dialled until they press call there
+            IconButton(
+                onClick = {
+                    runCatching {
+                        context.startActivity(Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", recipient.phoneNumber, null)))
+                    }
+                },
+                modifier = Modifier.size(48.dp)
+            ) {
+                Icon(
+                    Icons.Default.Call,
+                    contentDescription = "Call $name",
+                    tint = if (response?.responseCode == 3) MaterialTheme.colorScheme.error else scheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun HistoryHeader(title: String, size: Int, expanded: Boolean, onToggle: () -> Unit, onClear: () -> Unit) {
+    Column {
+        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Surface(
+                onClick = onToggle,
+                color = Color.Transparent,
+                contentColor = MaterialTheme.colorScheme.onSurface,
+                shape = MaterialTheme.shapes.small,
+                modifier = Modifier.weight(1f).semantics { stateDescription = if (expanded) "Open" else "Closed" }
+            ) {
+                Row(
+                    Modifier.heightIn(min = 56.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(title, style = MaterialTheme.typography.titleMedium)
+                    Text("$size", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(Modifier.weight(1f))
+                    Icon(
+                        if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            if (expanded && size > 0) {
+                TextButton(onClick = onClear, modifier = Modifier.heightIn(min = 48.dp)) { Text("Clear") }
+            }
+        }
+    }
+}
+
+@Composable
+private fun <T> HistoryList(entries: List<T>, emptyText: String, row: @Composable (T) -> Unit) {
+    Column(Modifier.padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (entries.isEmpty()) {
+            Text(emptyText, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        entries.take(MAX_HISTORY_ROWS).forEach { row(it) }
+        if (entries.size > MAX_HISTORY_ROWS) {
+            Text(
+                "Showing the latest $MAX_HISTORY_ROWS of ${entries.size}.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        recipient.name.ifEmpty { recipient.phoneNumber },
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 15.sp,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        recipient.phoneNumber,
-                        fontSize = 14.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                Spacer(Modifier.width(8.dp))
-                Column(horizontalAlignment = Alignment.End) {
-                    Surface(
-                        shape = RoundedCornerShape(6.dp),
-                        color = statusColor.copy(alpha = 0.12f)
-                    ) {
-                        Text(
-                            statusText,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = statusColor
-                        )
-                    }
-                    if (response != null) {
-                        Spacer(Modifier.height(3.dp))
-                        Text(
-                            timeAgo(response.receivedAt),
-                            fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
-                        )
-                    }
-                }
-            }
         }
     }
 }
 
 @Composable
-private fun DashboardLogEntry(entry: LogEntry, timeFormat: SimpleDateFormat) {
-    val label = when (entry.eventType) {
-        "emergency_detected"  -> "Emergency Detected"
-        "scenario_triggered"  -> "Scenario Triggered"
-        "group_processed"     -> "Group Processed"
-        "message_sent"        -> "Message Sent"
-        "message_failed"      -> "Message Failed"
-        "response_received"   -> "Response Received"
-        "manual_send"         -> "Manual Send"
-        else -> entry.eventType.split('_').joinToString(" ") { it.replaceFirstChar { c -> c.uppercase() } }
-    }
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(8.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
-    ) {
-        Column(modifier = Modifier.padding(10.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    label,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 14.sp,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Text(
-                    timeFormat.format(Date(entry.timestamp)),
-                    fontSize = 13.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
-                )
-            }
+private fun LogRow(entry: LogEntry) {
+    val context = LocalContext.current
+    Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.surface) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                entry.eventType.replace('_', ' ').replaceFirstChar { it.uppercase() },
+                style = MaterialTheme.typography.labelLarge
+            )
+            Text(
+                dateTime(context, entry.timestamp),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
             if (entry.description.isNotBlank()) {
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    entry.description,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Text(entry.description, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }
 }
 
 @Composable
-private fun DashboardAlertCard(alert: PastAlert, dateFormat: SimpleDateFormat) {
+private fun AlertRow(alert: PastAlert) {
+    val context = LocalContext.current
     var expanded by remember { mutableStateOf(false) }
-
     val badge = remember(alert.source, alert.messageContent) {
         resolveAlertBadge(alert.source, alert.messageContent)
     }
-
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable { expanded = !expanded },
-        shape = RoundedCornerShape(10.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+    Surface(
+        onClick = { expanded = !expanded },
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.small,
+        color = MaterialTheme.colorScheme.surface
     ) {
-        Column(modifier = Modifier.padding(12.dp)) {
-            // Header row: badge pill | date + chevron
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(6.dp),
-                    color = badge.badgeBackground
-                ) {
-                    Text(
-                        badge.label,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = badge.badgeText
-                    )
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Surface(shape = MaterialTheme.shapes.small, color = badge.badgeBackground, contentColor = badge.badgeText) {
+                    Text(badge.label, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp))
                 }
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Text(
-                        dateFormat.format(Date(alert.triggeredAt)),
-                        fontSize = 13.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
-                    )
-                    Icon(
-                        imageVector = if (expanded) Icons.Default.KeyboardArrowUp
-                                      else Icons.Default.KeyboardArrowDown,
-                        contentDescription = if (expanded) "Collapse" else "Expand",
-                        modifier = Modifier.size(18.dp),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
-                    )
-                }
+                Text(
+                    dateTime(context, alert.triggeredAt),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f)
+                )
+                Icon(
+                    if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                    contentDescription = if (expanded) "Show less" else "Show all of it",
+                    modifier = Modifier.size(20.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
-            // Message content
-            Spacer(Modifier.height(6.dp))
             Text(
                 alert.messageContent,
                 style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurface,
                 maxLines = if (expanded) Int.MAX_VALUE else 2,
-                overflow = if (expanded) TextOverflow.Clip else TextOverflow.Ellipsis
+                overflow = TextOverflow.Ellipsis
             )
             if (alert.scenariosTriggered.isNotBlank()) {
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    "Triggered: ${alert.scenariosTriggered}",
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f)
-                )
+                Text("Set off ${alert.scenariosTriggered}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }

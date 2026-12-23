@@ -1,65 +1,54 @@
 package site.fysh.redrocket.ui
 
 import android.Manifest
+import android.content.ActivityNotFoundException
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.ContactsContract
-import site.fysh.redrocket.util.normalizePhone
-import site.fysh.redrocket.util.RegionSettings
+import android.util.Log
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
-import androidx.compose.ui.input.nestedscroll.NestedScrollSource
-import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import site.fysh.redrocket.model.Recipient
-import kotlinx.coroutines.delay
+import site.fysh.redrocket.util.RegionSettings
+import site.fysh.redrocket.util.normalizePhone
+import java.text.Collator
 
-@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun RecipientsInput(
     recipients: List<Recipient>,
@@ -68,116 +57,64 @@ fun RecipientsInput(
 ) {
     var showContactPicker by remember { mutableStateOf(false) }
     var showAddSheet by remember { mutableStateOf(false) }
+    var showContactsBlocked by remember { mutableStateOf(false) }
     val context = LocalContext.current
-    val chipScrollState = rememberScrollState()
-    val blockParent = remember(chipScrollState) {
-        object : NestedScrollConnection {
-            override fun onPostScroll(
-                consumed: Offset,
-                available: Offset,
-                source: NestedScrollSource
-            ): Offset = if (chipScrollState.maxValue > 0) available else Offset.Zero
+    val colors = MaterialTheme.colorScheme
+
+    val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) showContactPicker = true
+        // No rationale after a refusal means Android won't ask again, so the button would do nothing from now on
+        else if (context.findActivity()?.let { ActivityCompat.shouldShowRequestPermissionRationale(it, Manifest.permission.READ_CONTACTS) } == false) {
+            showContactsBlocked = true
         }
     }
 
-    val permissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { isGranted ->
-        if (isGranted) {
-            showContactPicker = true
+    FieldWithButton(
+        onOpen = { showAddSheet = true },
+        openLabel = "Type a phone number",
+        buttonIcon = Icons.Default.PersonAdd,
+        buttonLabel = "Choose from contacts",
+        onButton = {
+            if (ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED) {
+                showContactPicker = true
+            } else {
+                permissionLauncher.launch(Manifest.permission.READ_CONTACTS)
+            }
+        }
+    ) {
+        if (recipients.isEmpty()) FieldHint("No one yet")
+        else Chips {
+            recipients.forEach { recipient ->
+                RemovableChip(
+                    recipient.name.ifEmpty { recipient.phoneNumber },
+                    colors.secondaryContainer,
+                    colors.onSecondaryContainer,
+                    onRemove = { onRemoveRecipient(recipient) },
+                    onClick = {
+                        // Opens the SMS app with the number filled in
+                        try {
+                            context.startActivity(Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:${recipient.phoneNumber}")))
+                        } catch (_: ActivityNotFoundException) {
+                            Toast.makeText(context, recipient.phoneNumber, Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                )
+            }
         }
     }
 
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Surface(
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(vertical = 4.dp)
-                    .clickable { showAddSheet = true },
-                shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-            ) {
-                Column(
-                    modifier = Modifier
-                        .padding(8.dp)
-                        .heightIn(min = 56.dp, max = 120.dp)
-                        .nestedScroll(blockParent)
-                        .drawWithContent {
-                            drawContent()
-                            val range = chipScrollState.maxValue.toFloat()
-                            if (range > 0f) {
-                                val barH = (size.height * size.height / (size.height + range))
-                                    .coerceAtLeast(24.dp.toPx())
-                                val barTop = (chipScrollState.value.toFloat() / range) * (size.height - barH)
-                                drawRoundRect(
-                                    color = Color.Gray.copy(alpha = 0.45f),
-                                    topLeft = Offset(size.width - 4.dp.toPx(), barTop + 2.dp.toPx()),
-                                    size = Size(3.dp.toPx(), (barH - 4.dp.toPx()).coerceAtLeast(4f)),
-                                    cornerRadius = CornerRadius(2.dp.toPx())
-                                )
-                            }
-                        }
-                        .verticalScroll(chipScrollState)
-                ) {
-                    if (recipients.isEmpty()) {
-                        Text(
-                            "Tap to add recipient numbers...",
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp)
-                        )
-                    } else {
-                        FlowRow(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            recipients.forEach { recipient ->
-                                RecipientChip(recipient) { onRemoveRecipient(recipient) }
-                            }
-                        }
-                    }
-                }
-            }
-
-            Button(
-                onClick = {
-                    if (ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED) {
-                        showContactPicker = true
-                    } else {
-                        permissionLauncher.launch(Manifest.permission.READ_CONTACTS)
-                    }
-                },
-                modifier = Modifier.size(56.dp),
-                shape = RoundedCornerShape(12.dp),
-                contentPadding = PaddingValues(0.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
-            ) {
-                Icon(Icons.Default.Add, contentDescription = "Add Recipient", modifier = Modifier.size(28.dp))
-            }
-        }
+    if (showContactsBlocked) {
+        AlertDialog(
+            onDismissRequest = { showContactsBlocked = false },
+            title = { Text("Contacts are turned off") },
+            text = { Text("In settings, tap Permissions, then Contacts.") },
+            confirmButton = { TextButton(onClick = { showContactsBlocked = false; context.openAppInfo() }) { Text("Open settings") } },
+            dismissButton = { TextButton(onClick = { showContactsBlocked = false; showAddSheet = true }) { Text("Type a number") } }
+        )
     }
 
     if (showAddSheet) {
-        RecipientAddSheet(
-            onAdd = { number ->
-                // Normalize before duplicate check so "+15550001234" and "15550001234"
-                // are recognized as the same recipient. Otherwise the same person
-                // could be added twice and would receive duplicate emergency SMS.
-                val region = RegionSettings.effectiveRegion
-                val normalizedNew = normalizePhone(number, region)
-                if (recipients.none { normalizePhone(it.phoneNumber, region) == normalizedNew }) {
-                    onAddRecipients(listOf(Recipient("", number)))
-                }
-            },
-            onDismiss = { showAddSheet = false }
-        )
+        NumberSheet(existing = recipients, onAdd = { onAddRecipients(listOf(Recipient("", it))) }, onDismiss = { showAddSheet = false })
     }
 
     if (showContactPicker) {
@@ -192,118 +129,91 @@ fun RecipientsInput(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun RecipientAddSheet(
-    onAdd: (String) -> Unit,
-    onDismiss: () -> Unit
-) {
-    var textFieldValue by remember { mutableStateOf(TextFieldValue("", TextRange(0))) }
-    val focusRequester = remember { FocusRequester() }
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+/** Digits, with a '+' only in front. */
+private fun phoneCharacters(raw: String) = raw.filterIndexed { i, c -> c.isDigit() || (c == '+' && i == 0) }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
-        containerColor = MaterialTheme.colorScheme.surface,
-        tonalElevation = 0.dp
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp)
-                .imePadding()
-                .padding(bottom = 16.dp)
-        ) {
-            Text(
-                "Add Recipient",
-                fontWeight = FontWeight.Bold,
-                fontSize = 17.sp,
-                modifier = Modifier.padding(bottom = 12.dp)
-            )
-            OutlinedTextField(
-                value = textFieldValue,
-                onValueChange = { newValue ->
-                    if (newValue.text.endsWith(",")) {
-                        val raw = newValue.text.removeSuffix(",")
-                        // Use forEachIndexed so '+' is only allowed at index 0.
-                        // raw.indexOf('+') always returns the FIRST '+' position, so the
-                        // previous filter let any subsequent '+' through if a leading one existed.
-                        val filtered = buildString {
-                            raw.forEachIndexed { i, c ->
-                                if (c.isDigit() || (c == '+' && i == 0)) append(c)
-                            }
-                        }.trim()
-                        if (filtered.length in 7..15) {
-                            onAdd(filtered)
-                        }
-                        textFieldValue = TextFieldValue("", TextRange(0))
-                    } else {
-                        val raw = newValue.text
-                        val filtered = buildString {
-                            raw.forEachIndexed { i, c ->
-                                if (c.isDigit() || (c == '+' && i == 0)) append(c)
-                            }
-                        }.take(16)
-                        textFieldValue = newValue.copy(
-                            text = filtered,
-                            selection = TextRange(
-                                start = newValue.selection.start.coerceAtMost(filtered.length),
-                                end = newValue.selection.end.coerceAtMost(filtered.length)
-                            )
-                        )
-                    }
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .focusRequester(focusRequester),
-                singleLine = true,
-                shape = RoundedCornerShape(12.dp),
-                placeholder = { Text("e.g. +1234567890") },
-                keyboardOptions = KeyboardOptions(
-                    keyboardType = KeyboardType.Phone,
-                    imeAction = ImeAction.Done
-                ),
-                keyboardActions = KeyboardActions(onDone = {
-                    val raw = textFieldValue.text.trim()
-                    val digitsOnly = raw.filter { it.isDigit() }
-                    if (digitsOnly.length in 7..15) {
-                        onAdd(raw)
-                        textFieldValue = TextFieldValue("", TextRange(0))
-                    }
-                }),
-                colors = OutlinedTextFieldDefaults.colors(
-                    unfocusedContainerColor = MaterialTheme.colorScheme.surface,
-                    focusedContainerColor = MaterialTheme.colorScheme.surface
+/** A comma or the keyboard's Done adds a number and stays open; swiping away adds it too, Cancel drops it. */
+@Composable
+private fun NumberSheet(existing: List<Recipient>, onAdd: (String) -> Unit, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    var value by remember { mutableStateOf(TextFieldValue("")) }
+    var problem by remember { mutableStateOf<String?>(null) }
+    var added by remember { mutableStateOf<String?>(null) }
+    val focusRequester = remember { FocusRequester() }
+
+    /** True when the field is dealt with: added, or empty. */
+    fun submit(): Boolean {
+        val number = value.text
+        if (number.isEmpty()) return true
+        val region = RegionSettings.effectiveRegion
+        // Compared in one format, or the same person could be added twice and texted twice
+        val normalized = normalizePhone(number, region)
+        problem = when {
+            number.count { it.isDigit() } !in 7..15 -> "A phone number has 7 to 15 digits"
+            existing.any { normalizePhone(it.phoneNumber, region) == normalized } -> "That number is already in this group"
+            else -> null
+        }
+        if (problem != null) return false
+        onAdd(number)
+        added = number
+        value = TextFieldValue("")
+        return true
+    }
+
+    InputSheet("Add a number", onDismiss, focusRequester, onSwipeAway = {
+        val typed = value.text
+        if (!submit()) Toast.makeText(context, "$typed wasn't added. $problem.", Toast.LENGTH_LONG).show()
+    }) { close ->
+        OutlinedTextField(
+            value = value,
+            onValueChange = { new ->
+                val clean = phoneCharacters(new.text).take(16)
+                if (clean != value.text) problem = null
+                value = new.copy(
+                    text = clean,
+                    selection = TextRange(new.selection.start.coerceAtMost(clean.length), new.selection.end.coerceAtMost(clean.length))
                 )
-            )
-            Spacer(Modifier.height(12.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End
-            ) {
-                TextButton(onClick = onDismiss) { Text("Cancel") }
-                Spacer(Modifier.width(8.dp))
-                Button(
-                    onClick = {
-                        val raw = textFieldValue.text.trim()
-                        val digitsOnly = raw.filter { it.isDigit() }
-                        if (digitsOnly.length in 7..15) onAdd(raw)
-                        onDismiss()
-                    },
-                    shape = RoundedCornerShape(12.dp)
-                ) {
-                    Text("Done", fontWeight = FontWeight.Bold)
-                }
+                if (new.text.endsWith(",")) submit()
+            },
+            modifier = Modifier.fillMaxWidth().focusRequester(focusRequester),
+            singleLine = true,
+            shape = MaterialTheme.shapes.medium,
+            placeholder = { Text("Phone number") },
+            isError = problem != null,
+            supportingText = { Text(problem ?: added?.let { "Added $it" } ?: "Abroad? Start with + and country code") },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone, imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = { submit() })
+        )
+        SheetButtons("Done", onConfirm = { if (submit()) close() }, onCancel = close)
+    }
+}
+
+/** A contact with its number in the one format used to compare numbers. */
+private data class PickableContact(val recipient: Recipient, val normalized: String)
+
+private fun loadContacts(context: Context): List<PickableContact> {
+    val found = mutableListOf<Recipient>()
+    context.contentResolver.query(
+        ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+        arrayOf(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME, ContactsContract.CommonDataKinds.Phone.NUMBER),
+        null, null, null
+    )?.use {
+        val nameIndex = it.getColumnIndex(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME)
+        val numberIndex = it.getColumnIndex(ContactsContract.CommonDataKinds.Phone.NUMBER)
+        // -1 when an OEM ROM lacks the column; getString(-1) would throw
+        if (nameIndex >= 0 && numberIndex >= 0) {
+            while (it.moveToNext()) {
+                val name = it.getString(nameIndex) ?: continue
+                val number = (it.getString(numberIndex) ?: continue).replace(Regex("[^\\d+]"), "")
+                Recipient(name, number).takeIf { r -> r.isValid() }?.let(found::add)
             }
         }
     }
-
-    LaunchedEffect(Unit) {
-        delay(200)
-        focusRequester.requestFocus()
-    }
+    val region = RegionSettings.effectiveRegion
+    val byName = Collator.getInstance()
+    return found.map { PickableContact(it, normalizePhone(it.phoneNumber, region)) }
+        .distinctBy { it.normalized }
+        .sortedWith { a, b -> byName.compare(a.recipient.name, b.recipient.name) }
 }
 
 @Composable
@@ -313,230 +223,138 @@ fun MultiContactPickerDialog(
     onContactsSelected: (List<Recipient>) -> Unit
 ) {
     val context = LocalContext.current
-    var contactList by remember { mutableStateOf(listOf<Recipient>()) }
-    var searchQuery by remember { mutableStateOf(TextFieldValue("")) }
-    val selectedContacts = remember { mutableStateListOf<Recipient>() }
-
-    val filteredContacts = remember(contactList, searchQuery.text) {
-        if (searchQuery.text.isBlank()) contactList
-        else contactList.filter {
-            it.name.contains(searchQuery.text, ignoreCase = true) || it.phoneNumber.contains(searchQuery.text)
-        }
+    var contacts by remember { mutableStateOf<List<PickableContact>?>(null) }  // null while loading
+    var failed by remember { mutableStateOf(false) }
+    var query by remember { mutableStateOf("") }
+    val selected = remember { mutableStateListOf<PickableContact>() }
+    val alreadyAdded = remember(existingRecipients) {
+        existingRecipients.map { normalizePhone(it.phoneNumber, RegionSettings.effectiveRegion) }.toSet()
     }
 
     LaunchedEffect(Unit) {
-        val loaded = withContext(Dispatchers.IO) {
-            val tempContacts = mutableListOf<Recipient>()
-            val cursor = context.contentResolver.query(
-                ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
-                arrayOf(
-                    ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
-                    ContactsContract.CommonDataKinds.Phone.NUMBER
-                ),
-                null, null,
-                ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME + " ASC"
-            )
-            cursor?.use {
-                val nameIndex = it.getColumnIndex(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME)
-                val numberIndex = it.getColumnIndex(ContactsContract.CommonDataKinds.Phone.NUMBER)
-                // getColumnIndex returns -1 if the column is missing (some OEM ROMs).
-                // getString(-1) throws IllegalArgumentException, so abort gracefully.
-                if (nameIndex >= 0 && numberIndex >= 0) {
-                    while (it.moveToNext()) {
-                        val name = it.getString(nameIndex) ?: continue
-                        val rawNumber = it.getString(numberIndex) ?: continue
-                        val number = rawNumber.replace(Regex("[^\\d+]"), "")
-                        val recipient = Recipient(name, number)
-                        if (recipient.isValid()) {
-                            tempContacts.add(recipient)
-                        }
-                    }
-                }
+        contacts = withContext(Dispatchers.IO) {
+            try {
+                loadContacts(context)
+            } catch (e: Exception) {
+                // Permission withdrawn meanwhile, or a contacts app that misbehaves
+                Log.w("RecipientsInput", "Contacts could not be read: ${e.message}")
+                failed = true
+                emptyList()
             }
-            tempContacts.distinctBy { normalizePhone(it.phoneNumber, RegionSettings.effectiveRegion) }
         }
-        contactList = loaded
     }
 
-    val configuration = LocalConfiguration.current
-    val screenWidth = configuration.screenWidthDp.dp
+    val shown = remember(contacts, query) {
+        val q = query.trim()
+        val digits = q.filter { it.isDigit() }
+        contacts.orEmpty().filter {
+            it.recipient.name.contains(q, ignoreCase = true) || (digits.isNotEmpty() && it.recipient.phoneNumber.contains(digits))
+        }
+    }
+    val available = shown.filter { it.normalized !in alreadyAdded }
+    val allPicked = available.isNotEmpty() && selected.containsAll(available)
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
-    ) {
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(
-            modifier = Modifier
-                .width(screenWidth * 0.95f)
-                .fillMaxHeight(0.9f),
-            shape = RoundedCornerShape(24.dp),
-            color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 8.dp
+            modifier = Modifier.fillMaxWidth(0.95f).fillMaxHeight(0.9f),
+            shape = MaterialTheme.shapes.extraLarge,
+            color = MaterialTheme.colorScheme.surface
         ) {
-            Column(modifier = Modifier.padding(24.dp)) {
-                Text(
-                    "Select Contacts",
-                    style = MaterialTheme.typography.headlineMedium,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(bottom = 16.dp)
+            Column(modifier = Modifier.padding(20.dp)) {
+                Text("Who should be texted?", style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
+                Spacer(Modifier.height(12.dp))
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    placeholder = { Text("Search by name or number") },
+                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                    trailingIcon = if (query.isEmpty()) null else {
+                        { IconButton(onClick = { query = "" }) { Icon(Icons.Default.Close, contentDescription = "Clear search") } }
+                    },
+                    shape = MaterialTheme.shapes.medium,
+                    singleLine = true
                 )
 
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = 16.dp)
-                        .pointerInput(Unit) {
-                            detectTapGestures(
-                                onDoubleTap = {
-                                    searchQuery = searchQuery.copy(
-                                        selection = TextRange(0, searchQuery.text.length)
-                                    )
-                                }
-                            )
-                        }
-                ) {
-                    OutlinedTextField(
-                        value = searchQuery,
-                        onValueChange = { searchQuery = it },
-                        modifier = Modifier.fillMaxWidth(),
-                        placeholder = { Text("Search contacts...") },
-                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                        shape = RoundedCornerShape(12.dp),
-                        singleLine = true
-                    )
+                val message = when {
+                    contacts == null -> null
+                    failed -> "Couldn't open contacts. Type the number instead."
+                    contacts.orEmpty().isEmpty() -> "No contacts with a phone number."
+                    shown.isEmpty() -> "No contact matches \"${query.trim()}\"."
+                    else -> ""
                 }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    TextButton(onClick = {
-                        val available = filteredContacts.filter { contact ->
-                            existingRecipients.none { normalizePhone(it.phoneNumber, RegionSettings.effectiveRegion) == normalizePhone(contact.phoneNumber, RegionSettings.effectiveRegion) }
-                        }
-                        // Only touch the contacts on screen: ones ticked under another search stay ticked.
-                        if (available.isNotEmpty() && selectedContacts.containsAll(available)) {
-                            selectedContacts.removeAll(available)
-                        } else {
-                            selectedContacts.addAll(available.filter { it !in selectedContacts })
-                        }
-                    }) {
-                        val available = filteredContacts.filter { contact ->
-                            existingRecipients.none { normalizePhone(it.phoneNumber, RegionSettings.effectiveRegion) == normalizePhone(contact.phoneNumber, RegionSettings.effectiveRegion) }
-                        }
-                        Text(if (available.isNotEmpty() && selectedContacts.containsAll(available)) "Deselect All" else "Select All")
+                if (message.isNullOrEmpty().not() || contacts == null) {
+                    Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        if (contacts == null) CircularProgressIndicator()
+                        else Text(
+                            message.orEmpty(),
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(16.dp)
+                        )
                     }
-                    Text("${selectedContacts.size} selected", style = MaterialTheme.typography.bodyMedium)
-                }
-                
-                LazyColumn(modifier = Modifier.weight(1f)) {
-                    items(filteredContacts, key = { it.phoneNumber }) { contact ->
-                        val isAlreadyAdded = existingRecipients.any { normalizePhone(it.phoneNumber, RegionSettings.effectiveRegion) == normalizePhone(contact.phoneNumber, RegionSettings.effectiveRegion) }
-                        val isSelected = selectedContacts.contains(contact)
-                        
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .clickable(enabled = !isAlreadyAdded) {
-                                    if (isSelected) selectedContacts.remove(contact)
-                                    else selectedContacts.add(contact)
-                                }
-                                .padding(vertical = 12.dp, horizontal = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Checkbox(
-                                checked = isSelected || isAlreadyAdded,
-                                onCheckedChange = null,
-                                enabled = !isAlreadyAdded
-                            )
-                            Spacer(modifier = Modifier.width(16.dp))
-                            Column {
-                                Text(
-                                    contact.name,
-                                    style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
-                                    color = if (isAlreadyAdded) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f) else MaterialTheme.colorScheme.onSurface
-                                )
-                                Text(
-                                    contact.phoneNumber,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = if (isAlreadyAdded) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
-                                )
-                            }
-                            if (isAlreadyAdded) {
-                                Spacer(modifier = Modifier.weight(1f))
-                                Text(
-                                    "Added",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                        }
-                        HorizontalDivider(modifier = Modifier.padding(horizontal = 8.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                    }
-                }
-                
-                Spacer(Modifier.height(16.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    TextButton(onClick = onDismiss) {
-                        Text("Cancel")
-                    }
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Button(
-                        onClick = { onContactsSelected(selectedContacts.toList()) },
-                        enabled = selectedContacts.isNotEmpty(),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.height(48.dp)
+                } else {
+                    // Only the contacts on screen change: ones ticked under another search stay ticked
+                    TextButton(
+                        onClick = {
+                            if (allPicked) selected.removeAll(available) else selected.addAll(available.filter { it !in selected })
+                        },
+                        enabled = available.isNotEmpty(),
+                        modifier = Modifier.heightIn(min = 48.dp)
                     ) {
-                        Text("Add Selected (${selectedContacts.size})", fontWeight = FontWeight.Bold)
+                        Text(
+                            when {
+                                query.isBlank() -> if (allPicked) "Untick everyone" else "Tick everyone"
+                                allPicked -> "Untick these ${available.size}"
+                                else -> "Tick these ${available.size}"
+                            }
+                        )
+                    }
+                    LazyColumn(modifier = Modifier.weight(1f)) {
+                        items(shown, key = { it.normalized }) { contact ->
+                            val added = contact.normalized in alreadyAdded
+                            ContactRow(contact.recipient, checked = added || contact in selected, added = added) {
+                                if (!selected.remove(contact)) selected.add(contact)
+                            }
+                        }
                     }
                 }
+
+                Spacer(Modifier.height(12.dp))
+                SheetButtons(
+                    confirmLabel = when (selected.size) {
+                        0 -> "Add"
+                        1 -> "Add 1 person"
+                        else -> "Add ${selected.size} people"
+                    },
+                    onConfirm = { onContactsSelected(selected.map { it.recipient }) },
+                    onCancel = onDismiss,
+                    confirmEnabled = selected.isNotEmpty()
+                )
             }
         }
     }
 }
 
 @Composable
-fun RecipientChip(recipient: Recipient, onRemove: () -> Unit) {
-    val context = LocalContext.current
-    Surface(
-        color = MaterialTheme.colorScheme.secondaryContainer,
-        shape = RoundedCornerShape(20.dp),
-        modifier = Modifier.clickable {
-            // Deep-link into default SMS app with number pre-filled
-            val intent = Intent(Intent.ACTION_SENDTO).apply {
-                data = Uri.parse("smsto:${recipient.phoneNumber}")
-            }
-            try { context.startActivity(intent) } catch (_: android.content.ActivityNotFoundException) { }
-        }
+private fun ContactRow(contact: Recipient, checked: Boolean, added: Boolean, onToggle: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(MaterialTheme.shapes.medium)
+            .toggleable(value = checked, enabled = !added, role = Role.Checkbox, onValueChange = { onToggle() })
+            .heightIn(min = 60.dp)
+            .padding(horizontal = 8.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(start = 10.dp, end = 4.dp, top = 4.dp, bottom = 4.dp)
-        ) {
-            Text(
-                text = recipient.name.ifEmpty { recipient.phoneNumber },
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                modifier = Modifier.weight(1f, fill = false)
-            )
-            Icon(
-                Icons.Default.Close,
-                contentDescription = "Remove ${recipient.name.ifEmpty { recipient.phoneNumber }}",
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(CircleShape)
-                    .clickable { onRemove() }
-                    .padding(12.dp),
-                tint = MaterialTheme.colorScheme.onSecondaryContainer
-            )
+        Checkbox(checked = checked, onCheckedChange = null, enabled = !added)
+        Column(Modifier.weight(1f)) {
+            Text(contact.name, style = MaterialTheme.typography.titleMedium, color = if (added) colors.onSurfaceVariant else colors.onSurface)
+            Text(contact.phoneNumber, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
         }
+        if (added) Text("Already added", style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
     }
 }

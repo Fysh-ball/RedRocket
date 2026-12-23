@@ -4,14 +4,16 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.TextRange
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -43,13 +45,13 @@ fun AbuseLockoutDialog(
     if (showOverrideConfirm) {
         AlertDialog(
             onDismissRequest = { showOverrideConfirm = false },
-            title = { Text("Use One-Time Override?", fontWeight = FontWeight.Bold) },
-            text = { Text("The override button will only work once and will reset the lockout timer. Are you sure?") },
+            title = { Text("Send anyway?") },
+            text = { Text("You can only skip once.") },
             confirmButton = {
                 Button(
                     onClick = { showOverrideConfirm = false; onOverride() },
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
-                ) { Text("Yes, Override") }
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error, contentColor = MaterialTheme.colorScheme.onError)
+                ) { Text("Skip the wait") }
             },
             dismissButton = {
                 TextButton(onClick = { showOverrideConfirm = false }) { Text("Cancel") }
@@ -66,29 +68,32 @@ fun AbuseLockoutDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Send Blocked", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.error) },
+        title = { Text("Too many sends") },
         text = {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Text("Too many forced messages sent.", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                Text(
+                    "Alerts still send by themselves.",
+                    style = MaterialTheme.typography.bodyMedium
+                )
                 Surface(
-                    color = MaterialTheme.colorScheme.errorContainer,
-                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    shape = MaterialTheme.shapes.medium,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(modifier = Modifier.padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("Locked for", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.7f))
-                        Text(timeText, fontSize = 40.sp, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.error)
+                        Text("You can send again in", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(timeText, style = MaterialTheme.typography.headlineSmall.copy(fontSize = 40.sp, lineHeight = 46.sp))
                     }
                 }
                 if (overrideAvailable) {
                     Text(
-                        "A one-time emergency override is available.",
+                        "Real emergency? Skip once.",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center
                     )
                 }
@@ -98,11 +103,11 @@ fun AbuseLockoutDialog(
             if (overrideAvailable) {
                 Button(
                     onClick = { showOverrideConfirm = true },
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
-                ) { Text("Override", fontWeight = FontWeight.Bold) }
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error, contentColor = MaterialTheme.colorScheme.onError)
+                ) { Text("Skip the wait") }
             }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Dismiss") } }
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Close") } }
     )
 }
 
@@ -114,21 +119,20 @@ fun ManualSendDialog(
     recipientCount: Int
 ) {
     var input by remember { mutableStateOf(TextFieldValue("")) }
+    val matches = input.text.trim().equals(captcha, ignoreCase = true)
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Security Check", fontWeight = FontWeight.Bold) },
+        title = { Text("Type the code to send") },
         text = {
             Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
                 Text(
                     text = captcha,
-                    fontSize = 48.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    letterSpacing = 8.sp,
-                    color = MaterialTheme.colorScheme.primary
+                    style = MaterialTheme.typography.headlineSmall.copy(fontSize = 38.sp, lineHeight = 44.sp, letterSpacing = 5.sp),
+                    maxLines = 1
                 )
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
-                    text = "Will send $recipientCount SMS message${if (recipientCount != 1) "s" else ""}. Standard carrier charges apply.",
+                    text = "Texts ${count(recipientCount, "person", "people")}.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
@@ -138,9 +142,11 @@ fun ManualSendDialog(
                 OutlinedTextField(
                     value = input,
                     onValueChange = { input = it },
-                    label = { Text("Please type in the code") },
-                    placeholder = { Text("6-character code") },
+                    label = { Text("Code") },
                     singleLine = true,
+                    shape = MaterialTheme.shapes.medium,
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters, autoCorrectEnabled = false, imeAction = ImeAction.Send),
+                    keyboardActions = KeyboardActions(onSend = { if (matches) onConfirm(input.text.trim()) }),
                     modifier = Modifier
                         .fillMaxWidth()
                         .pointerInput(Unit) {
@@ -160,9 +166,10 @@ fun ManualSendDialog(
         },
         confirmButton = {
             Button(
-                onClick = { onConfirm(input.text) },
-                enabled = input.text.equals(captcha, ignoreCase = true)
-            ) { Text("Verify & Send") }
+                onClick = { onConfirm(input.text.trim()) },
+                enabled = matches,
+                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error, contentColor = MaterialTheme.colorScheme.onError)
+            ) { Text("Send now") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
     )
