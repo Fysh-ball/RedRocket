@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.Timer
@@ -62,6 +63,7 @@ fun SettingsDialog(
     onToggleDebug: (Boolean) -> Unit,
     onForceSequentialChange: (Boolean) -> Unit,
     onWideSpreadToggle: (Boolean) -> Unit,
+    onAllowTestAlertsToggle: (Boolean) -> Unit,
     onFailureRateChange: (Double) -> Unit,
     onThemeChange: (AppTheme) -> Unit,
     onReplyListenHoursChange: (Int) -> Unit,
@@ -227,6 +229,33 @@ fun SettingsDialog(
                                     )
                                 }
                                 Switch(checked = uiState.isWideSpreadEnabled, onCheckedChange = onWideSpreadToggle)
+                            }
+
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
+                            // Test alerts
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    Icons.Default.NotificationsActive,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Spacer(Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        "Send on Test Alerts",
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        "Official test alerts text your contacts for real, marked TEST ONLY. " +
+                                            "Test alerts must also be on in your phone's emergency alert settings.",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Switch(checked = uiState.allowTestAlerts, onCheckedChange = onAllowTestAlertsToggle)
                             }
                         }
                     }

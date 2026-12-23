@@ -2,6 +2,28 @@
 
 ---
 
+## Unreleased - Behaviour changes after the audit (2026-12-23)
+
+Not yet tested on a device.
+
+### Changed
+- LazarusRetrySystem.kt: retrying ended after 5 failed passes (about 75 seconds of waiting), too short for a network outage. Fix: messages are retried for 4 hours, with waits growing from 5 seconds to 5 minutes; new messages interrupt a wait.
+- EmergencySendingService.kt: with the screen off, waits between retries could stand still until something else woke the phone. Fix: `SendWakeLock` keeps the phone awake while sending and sets an alarm for long waits.
+- SmsSender.kt: a text Android confirmed more than 30 seconds later was sent again by the next retry. Fix: `MessageQueueManager.confirmLate` removes it from the retry queue.
+- LazarusRetrySystem.kt: stopping the service during a retry left that message counted as in flight, so the queue never became idle. Fix: it goes back into the retry queue.
+- SmsResponseReceiver.kt: "help" sent within a minute after "safe" was ignored. Fix: urgent replies always get through the per-contact window.
+- ScenarioDao.kt / MainViewModel.kt: locks only ended while the app was open, and the 4 hours restarted at each launch. Fix: the end time is stored in `unlockAt` (database version 13) and checked before every send; manual locks now stay until the user unlocks.
+- SmsResponseReceiver.kt: "I don't need help" and similar replies counted as urgent. Fix: `NEGATED_HELP`; unclear replies still count as urgent.
+- FalseAlarmDetector.kt: AMBER alerts could trigger scenarios. Fix: AMBER block restored as Step 0; AMBER keyword presets removed.
+
+### Added
+- Setting "Send on Test Alerts" (off by default): official test alerts text the contacts for real, marked TEST ONLY, without locking the scenario.
+- Battery reminder while messages are being retried: after 1 minute for life-threatening alerts, after 30 minutes otherwise.
+- "Hide" on the sending popup while retrying, since retries can now last hours.
+- Lock card shows when an automatic lock ends.
+
+---
+
 ## Unreleased - Second full audit (2026-12-23)
 
 Fixes only, no new features. Not yet tested on a device. Unit tests added for the queue, reply parsing, phone matching, false alarm detection and abuse tracking.

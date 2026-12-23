@@ -13,11 +13,21 @@ When in doubt → treat as RED (fail-safe principle).
 
 ---
 
-## THE 7-STEP PIPELINE
+## THE 8-STEP PIPELINE
 
 Every alert is evaluated in this exact order. First decisive step wins. Steps never skip.
 
-AMBER alerts pass through the pipeline like any other alert. They can trigger scenarios if keywords match or if the content scores above threshold. Users who do not want AMBER alerts to trigger their scenarios can add block phrases like "amber alert" or "child abduction" to their scenario's Block Phrases list.
+### STEP 0: AMBER BLOCK
+
+AMBER and child abduction alerts (`AMBER_PHRASES`, all supported languages) are logged and never trigger, whatever the keywords, sensitivity or settings.
+
+### Test alerts
+
+Test alerts are blocked (Step 3) unless the user turns on "Send on Test Alerts" in Settings (off by default). Then an official test alert triggers scenarios as a real one would, except that:
+- the texts start with "TEST ONLY - NOT A REAL EMERGENCY."
+- the scenario is not locked, so a real alert can follow; each scenario sends at most one test per 10 minutes
+- through the notification listener, only the phone's own emergency alert apps count
+- block phrases the user wrote themselves still block
 
 ---
 

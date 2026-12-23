@@ -13,7 +13,7 @@ import site.fysh.redrocket.model.Recipient
 
 class MessageQueueManagerTest {
 
-    private class FakeDao : PendingMessageDao {
+    class FakeDao : PendingMessageDao {
         val rows = linkedMapOf<Long, PendingMessage>()
         private var nextId = 1L
         override suspend fun insert(msg: PendingMessage): Long = nextId++.also { rows[it] = msg.copy(id = it) }
@@ -25,7 +25,6 @@ class MessageQueueManagerTest {
         override suspend fun delete(id: Long) { rows.remove(id) }
         override suspend fun deleteByScenarioIds(scenarioIds: List<String>) { rows.values.removeAll { it.scenarioId in scenarioIds } }
         override suspend fun deleteAll() = rows.clear()
-        override suspend fun moveAllRetriesToFailed() = getRetries().forEach { markFailed(it.id) }
     }
 
     private val dao = FakeDao()
@@ -74,5 +73,62 @@ class MessageQueueManagerTest {
         queue.markSuccess(task)
         assertTrue(queue.resetIfIdle())
         assertEquals(0, queue.getDetailedStatus().successCount)
+    }
+
+    /** A text confirmed after the 30s timeout used to be sent again by the next retry pass. */
+    @Test
+    fun `a late confirmation takes the message out of the retry queue`() = runBlocking {
+        queue.enqueueScenario(people.take(1), "msg", "s1")
+        val task = queue.nextTask()!!
+        queue.handleFailure(task)
+        queue.confirmLate(task)
+        assertFalse(queue.hasRetries())
+        assertEquals(1, queue.getDetailedStatus().successCount)
+        assertTrue(dao.rows.isEmpty())
+    }
+
+    @Test
+    fun `a late confirmation before the failure is recorded still counts`() = runBlocking {
+        queue.enqueueScenario(people.take(1), "msg", "s1")
+        val task = queue.nextTask()!!
+        queue.confirmLate(task)
+        queue.handleFailure(task)
+        assertTrue(queue.isEmpty())
+        assertEquals(1, queue.getDetailedStatus().successCount)
+        assertTrue(dao.rows.isEmpty())
+    }
+
+    @Test
+    fun `a late confirmation during a failing retry is counted once`() = runBlocking {
+        queue.enqueueScenario(people.take(1), "msg", "s1")
+        val task = queue.nextTask()!!
+        queue.handleFailure(task)
+        val retry = queue.nextRetryTask()!!
+        queue.confirmLate(task)
+        queue.requeueForLazarus(retry)
+        assertTrue(queue.isEmpty())
+        assertEquals(1, queue.getDetailedStatus().successCount)
+    }
+
+    @Test
+    fun `a late confirmation after stop is ignored`() = runBlocking {
+        queue.enqueueScenario(people.take(1), "msg", "s1")
+        val task = queue.nextTask()!!
+        queue.handleFailure(task)
+        queue.clearQueue()
+        queue.confirmLate(task)
+        assertEquals(0, queue.getDetailedStatus().successCount)
+    }
+
+    @Test
+    fun `severity lasts for the batch only`() = runBlocking {
+        queue.enqueueScenario(people.take(1), "msg", "s1")
+        queue.noteSeverity(true)
+        queue.enqueueScenario(people.drop(1), "msg", "s2")
+        queue.noteSeverity(false)
+        assertTrue(queue.isLifeThreatening)
+        repeat(2) { queue.markSuccess(queue.nextTask()) }
+        queue.enqueueScenario(people, "msg", "s3")
+        assertFalse(queue.isLifeThreatening)
     }
 }

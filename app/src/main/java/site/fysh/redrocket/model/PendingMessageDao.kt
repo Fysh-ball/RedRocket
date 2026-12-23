@@ -32,7 +32,4 @@ interface PendingMessageDao {
 
     @Query("DELETE FROM pending_messages")
     suspend fun deleteAll()
-
-    @Query("UPDATE pending_messages SET status = 'FAILED' WHERE status = 'RETRY'")
-    suspend fun moveAllRetriesToFailed()
 }

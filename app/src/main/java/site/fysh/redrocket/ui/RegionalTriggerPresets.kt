@@ -15,16 +15,16 @@ package site.fysh.redrocket.ui
  * and "Cyclone" for India. All other category names are identical across regions.
  *
  * Categories (alphabetical):
- *   AMBER Alert · Chemical / Hazmat · Earthquake · Flood · General Emergency ·
+ *   Chemical / Hazmat · Earthquake · Flood · General Emergency ·
  *   Hurricane / Cyclone · Nuclear / Radiological · Nuclear Missile Strike ·
  *   Severe Thunderstorm · Tornado · Tsunami · Volcano · Wildfire · Winter Storm
+ *
+ * There is no AMBER Alert category: FalseAlarmDetector blocks those alerts, so a scenario
+ * built on one would never send.
  */
 
 // English
 private val PRESETS_EN = listOf(
-    TriggerPreset("AMBER Alert", listOf(
-        "amber alert", "child abduction emergency", "missing child", "child abduction"
-    ), "🚨"),
     TriggerPreset("Chemical / Hazmat", listOf(
         "hazmat", "hazardous materials", "chemical spill",
         "toxic release", "shelter in place", "chemical emergency"
@@ -81,9 +81,6 @@ private val PRESETS_EN = listOf(
 
 // French
 private val PRESETS_FR = listOf(
-    TriggerPreset("AMBER Alert", listOf(
-        "alerte enlèvement", "amber alert", "enfant disparu", "enlèvement d'enfant"
-    ), "🚨"),
     TriggerPreset("Chemical / Hazmat", listOf(
         "matières dangereuses", "déversement chimique", "alerte chimique", "nuage toxique"
     ), "⚠️"),
@@ -127,9 +124,6 @@ private val PRESETS_FR = listOf(
 
 // German
 private val PRESETS_DE = listOf(
-    TriggerPreset("AMBER Alert", listOf(
-        "AMBER Alert", "vermisstes Kind", "Kindesentführung", "Kind vermisst"
-    ), "🚨"),
     TriggerPreset("Chemical / Hazmat", listOf(
         "Gefahrgut", "Chemieunfall", "Giftgas", "chemischer Unfall", "Schadstoffwarnung"
     ), "⚠️"),
@@ -173,9 +167,6 @@ private val PRESETS_DE = listOf(
 
 // Italian
 private val PRESETS_IT = listOf(
-    TriggerPreset("AMBER Alert", listOf(
-        "amber alert", "bambino scomparso", "rapimento di minore", "child abduction"
-    ), "🚨"),
     TriggerPreset("Chemical / Hazmat", listOf(
         "materiali pericolosi", "sversamento chimico", "nube tossica", "emergenza chimica"
     ), "⚠️"),
@@ -219,9 +210,6 @@ private val PRESETS_IT = listOf(
 
 // Spanish
 private val PRESETS_ES = listOf(
-    TriggerPreset("AMBER Alert", listOf(
-        "alerta amber", "niño desaparecido", "alerta de secuestro", "menor desaparecido"
-    ), "🚨"),
     TriggerPreset("Chemical / Hazmat", listOf(
         "materiales peligrosos", "derrame químico", "nube tóxica", "emergencia química"
     ), "⚠️"),
@@ -265,9 +253,6 @@ private val PRESETS_ES = listOf(
 
 // Portuguese
 private val PRESETS_PT = listOf(
-    TriggerPreset("AMBER Alert", listOf(
-        "alerta amber", "criança desaparecida", "rapto de criança", "menor desaparecido"
-    ), "🚨"),
     TriggerPreset("Chemical / Hazmat", listOf(
         "materiais perigosos", "derramamento químico", "nuvem tóxica", "emergência química"
     ), "⚠️"),
@@ -311,9 +296,6 @@ private val PRESETS_PT = listOf(
 
 // Dutch
 private val PRESETS_NL = listOf(
-    TriggerPreset("AMBER Alert", listOf(
-        "amber alert", "vermist kind", "kindontvoering", "kind vermist"
-    ), "🚨"),
     TriggerPreset("Chemical / Hazmat", listOf(
         "gevaarlijke stoffen", "chemische lekkage", "gifwolk", "chemisch noodgeval"
     ), "⚠️"),
@@ -357,9 +339,6 @@ private val PRESETS_NL = listOf(
 
 // Swedish
 private val PRESETS_SV = listOf(
-    TriggerPreset("AMBER Alert", listOf(
-        "amber alert", "saknat barn", "barnbortförande", "barn försvunnet"
-    ), "🚨"),
     TriggerPreset("Chemical / Hazmat", listOf(
         "farligt gods", "kemikalieolycka", "giftig gas", "kemisk nödsituation"
     ), "⚠️"),
@@ -403,9 +382,6 @@ private val PRESETS_SV = listOf(
 
 // Norwegian
 private val PRESETS_NO = listOf(
-    TriggerPreset("AMBER Alert", listOf(
-        "amber alert", "savnet barn", "barnebortføring", "barn forsvunnet"
-    ), "🚨"),
     TriggerPreset("Chemical / Hazmat", listOf(
         "farlig gods", "kjemikalieutslipp", "giftig sky", "kjemisk nødsituasjon"
     ), "⚠️"),
@@ -449,9 +425,6 @@ private val PRESETS_NO = listOf(
 
 // Danish
 private val PRESETS_DA = listOf(
-    TriggerPreset("AMBER Alert", listOf(
-        "amber alert", "savnet barn", "bortføring af barn", "barn forsvundet"
-    ), "🚨"),
     TriggerPreset("Chemical / Hazmat", listOf(
         "farligt gods", "kemikalieudslip", "giftig sky", "kemisk nødsituation"
     ), "⚠️"),
@@ -495,9 +468,6 @@ private val PRESETS_DA = listOf(
 
 // Finnish
 private val PRESETS_FI = listOf(
-    TriggerPreset("AMBER Alert", listOf(
-        "amber alert", "kadonnut lapsi", "lapsikaappaus", "lapsi kadonnut"
-    ), "🚨"),
     TriggerPreset("Chemical / Hazmat", listOf(
         "vaarallinen aine", "kemikaalivuoto", "myrkyllinen pilvi", "kemikaalionnettomuus"
     ), "⚠️"),
@@ -541,9 +511,6 @@ private val PRESETS_FI = listOf(
 
 // Polish
 private val PRESETS_PL = listOf(
-    TriggerPreset("AMBER Alert", listOf(
-        "amber alert", "zaginięcie dziecka", "porwanie dziecka", "dziecko zaginęło"
-    ), "🚨"),
     TriggerPreset("Chemical / Hazmat", listOf(
         "materiały niebezpieczne", "wyciek chemiczny", "chmura toksyczna", "awaria chemiczna"
     ), "⚠️"),
@@ -587,9 +554,6 @@ private val PRESETS_PL = listOf(
 
 // Ukrainian
 private val PRESETS_UK = listOf(
-    TriggerPreset("AMBER Alert", listOf(
-        "amber alert", "зникнення дитини", "викрадення дитини", "дитина зникла"
-    ), "🚨"),
     TriggerPreset("Chemical / Hazmat", listOf(
         "небезпечні речовини", "хімічний витік", "токсична хмара", "хімічна аварія"
     ), "⚠️"),
@@ -633,9 +597,6 @@ private val PRESETS_UK = listOf(
 
 // Russian
 private val PRESETS_RU = listOf(
-    TriggerPreset("AMBER Alert", listOf(
-        "amber alert", "похищение ребёнка", "розыск ребёнка", "ребёнок пропал"
-    ), "🚨"),
     TriggerPreset("Chemical / Hazmat", listOf(
         "опасные вещества", "химический выброс", "токсичное облако", "химическая авария"
     ), "⚠️"),
@@ -679,9 +640,6 @@ private val PRESETS_RU = listOf(
 
 // Japanese
 private val PRESETS_JA = listOf(
-    TriggerPreset("AMBER Alert", listOf(
-        "アンバーアラート", "子供の誘拐", "行方不明の子供", "緊急子ども安全情報"
-    ), "🚨"),
     TriggerPreset("Chemical / Hazmat", listOf(
         "危険物", "化学物質漏洩", "有毒ガス", "ハザードマップ"
     ), "⚠️"),
@@ -725,9 +683,6 @@ private val PRESETS_JA = listOf(
 
 // Korean
 private val PRESETS_KO = listOf(
-    TriggerPreset("AMBER Alert", listOf(
-        "앰버 경보", "아동 실종", "어린이 납치", "아동 납치"
-    ), "🚨"),
     TriggerPreset("Chemical / Hazmat", listOf(
         "화학물질 유출", "유독 가스", "화학 사고", "위험물"
     ), "⚠️"),
@@ -771,9 +726,6 @@ private val PRESETS_KO = listOf(
 
 // Chinese Simplified
 private val PRESETS_ZH_HANS = listOf(
-    TriggerPreset("AMBER Alert", listOf(
-        "安珀警报", "儿童失踪", "儿童绑架", "寻找失踪儿童"
-    ), "🚨"),
     TriggerPreset("Chemical / Hazmat", listOf(
         "危险化学品", "化学泄漏", "有毒气体", "化学事故"
     ), "⚠️"),
@@ -817,9 +769,6 @@ private val PRESETS_ZH_HANS = listOf(
 
 // Chinese Traditional
 private val PRESETS_ZH_HANT = listOf(
-    TriggerPreset("AMBER Alert", listOf(
-        "安珀警報", "兒童失蹤", "兒童綁架", "尋找失蹤兒童"
-    ), "🚨"),
     TriggerPreset("Chemical / Hazmat", listOf(
         "危險化學品", "化學洩漏", "有毒氣體", "化學事故"
     ), "⚠️"),
@@ -863,9 +812,6 @@ private val PRESETS_ZH_HANT = listOf(
 
 // Arabic
 private val PRESETS_AR = listOf(
-    TriggerPreset("AMBER Alert", listOf(
-        "تنبيه أمبر", "طفل مفقود", "اختطاف طفل", "نداء البحث عن طفل"
-    ), "🚨"),
     TriggerPreset("Chemical / Hazmat", listOf(
         "مواد خطرة", "تسرب كيميائي", "غاز سام", "طوارئ كيميائية"
     ), "⚠️"),
@@ -909,9 +855,6 @@ private val PRESETS_AR = listOf(
 
 // Turkish
 private val PRESETS_TR = listOf(
-    TriggerPreset("AMBER Alert", listOf(
-        "amber alert", "kayıp çocuk", "çocuk kaçırma", "çocuk kayboldu"
-    ), "🚨"),
     TriggerPreset("Chemical / Hazmat", listOf(
         "tehlikeli madde", "kimyasal sızıntı", "zehirli gaz", "kimyasal acil durum"
     ), "⚠️"),
@@ -955,9 +898,6 @@ private val PRESETS_TR = listOf(
 
 // Indonesian
 private val PRESETS_ID = listOf(
-    TriggerPreset("AMBER Alert", listOf(
-        "amber alert", "anak hilang", "penculikan anak", "anak diculik"
-    ), "🚨"),
     TriggerPreset("Chemical / Hazmat", listOf(
         "bahan berbahaya", "kebocoran kimia", "gas beracun", "darurat kimia"
     ), "⚠️"),
@@ -1001,9 +941,6 @@ private val PRESETS_ID = listOf(
 
 // Hindi (India)
 private val PRESETS_HI = listOf(
-    TriggerPreset("AMBER Alert", listOf(
-        "amber alert", "बच्चा गुम", "बाल अपहरण", "missing child"
-    ), "🚨"),
     TriggerPreset("Chemical / Hazmat", listOf(
         "रासायनिक रिसाव", "जहरीली गैस", "chemical emergency", "hazmat"
     ), "⚠️"),

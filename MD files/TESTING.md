@@ -88,7 +88,8 @@ Test each FalseAlarmDetector step:
 ## 3. FALSE ALARM PREVENTION
 
 - EAS test broadcasts → logged as GREEN, never trigger
-- AMBER alerts → pass through the pipeline like any other alert; a scenario with "amber alert" as a keyword will trigger on them
+- AMBER alerts → logged, never trigger, even with "amber alert" as a keyword
+- "Send on Test Alerts" on → a test cell broadcast sends messages starting "TEST ONLY"; the scenario stays unlocked
 - "This is not a test" in same message as "this is a test" → TRIGGER (Step 2 wins)
 - Weather watch/advisory without action language → NOT trigger
 - System audio routing notification ("You're hearing another device") → silently ignored, not logged
@@ -134,6 +135,8 @@ Test each FalseAlarmDetector step:
 - "help" → Urgent (3)
 - "sos" → Urgent (3)
 - "urgent" → Urgent (3)
+- "I don't need help", "no help needed" → not urgent
+- "safe", then "help" within a minute → Urgent (3)
 
 **Non-recipient rejection:**
 - Message from unknown number → ignored, no crash, not added to dashboard
@@ -178,7 +181,10 @@ Test each FalseAlarmDetector step:
 - Force 5 failures → transitions to SEQUENTIAL, verify in logs
 - 5 successes from SEQUENTIAL → transitions back to MULTI_THREADED
 - All primary queue fails → Lazarus activates
-- Keep Trying = ON → Lazarus continues retrying indefinitely
+- Keep Trying = ON → Lazarus retries for 4 hours, with waits growing from 5 seconds to 5 minutes
+- Airplane mode on during a send, screen off for 30 minutes, airplane mode off → messages go out within about 15 minutes
+- Retrying for 1 minute after a life-threatening alert → battery reminder in the notification and popup
+- Hide on the sending popup → rest of the app usable, bar at the bottom shows it again
 - Keep Trying = OFF → Lazarus stops after current pass
 - Messages eventually deliver on retry → success count increments
 - Status notification updates per message state
@@ -236,7 +242,8 @@ Test each FalseAlarmDetector step:
 - Trigger alert with screen locked → detection fires, messages sent if permissions allow
 
 **Scenario locked:**
-- Alert arrives matching locked scenario → silently skipped (scenario must be manually reset)
+- Alert arrives matching locked scenario → silently skipped
+- 4 hours after an automatic send → unlocked, also if the app was closed
 - Unlock via Reset button → scenario fires on next matching alert
 
 **Multiple rapid alerts:**
@@ -271,12 +278,12 @@ Test each FalseAlarmDetector step:
 
 - [ ] No crashes on any tested input
 - [ ] All alerts logged regardless of trigger outcome
-- [ ] Test alerts (GREEN) never trigger
-- [ ] AMBER alerts trigger when a matching keyword is configured
+- [ ] Test alerts (GREEN) never trigger while "Send on Test Alerts" is off
+- [ ] AMBER alerts never trigger
 - [ ] "This is not a test" always triggers
-- [ ] Lazarus retries indefinitely with Keep Trying ON
+- [ ] Lazarus retries for 4 hours with Keep Trying ON
 - [ ] Adaptive state transitions work correctly
-- [ ] Captcha required for every force send
+- [ ] Captcha required for every force send after the first
 - [ ] Abuse lockout activates at 100 points
 - [ ] Response priority (3 > 2 > 1) enforced
 - [ ] All buttons identical size and style

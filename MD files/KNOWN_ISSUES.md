@@ -18,6 +18,14 @@ Tracks known bugs, edge cases, and unresolved issues.
 
 ## FIXED ISSUES (pending stable confirmation)
 
+- **[HIGH] LazarusRetrySystem.kt - retrying ended after 5 failed passes (about 75 seconds of waiting), too short for a network outage** → messages are retried for 4 hours, with waits growing from 5 seconds to 5 minutes; new messages interrupt a wait
+- **[HIGH] EmergencySendingService.kt - with the screen off, waits between retries could stand still until something else woke the phone** → `SendWakeLock` keeps the phone awake while sending and sets an alarm for long waits
+- **[HIGH] SmsSender.kt - a text Android confirmed more than 30 seconds later was sent again by the next retry** → `MessageQueueManager.confirmLate` removes it from the retry queue
+- **[HIGH] LazarusRetrySystem.kt - stopping the service during a retry left that message counted as in flight, so the queue never became idle** → it goes back into the retry queue
+- **[HIGH] SmsResponseReceiver.kt - "help" sent within a minute after "safe" was ignored** → urgent replies always get through the per-contact window
+- **[HIGH] ScenarioDao.kt / MainViewModel.kt - locks only ended while the app was open, and the 4 hours restarted at each launch** → the end time is stored in `unlockAt` (database version 13) and checked before every send; manual locks now stay until the user unlocks
+- **[MEDIUM] SmsResponseReceiver.kt - "I don't need help" and similar replies counted as urgent** → `NEGATED_HELP`; unclear replies still count as urgent
+- **[MEDIUM] FalseAlarmDetector.kt - AMBER alerts could trigger scenarios** → AMBER block restored as Step 0; AMBER keyword presets removed
 - **[CRITICAL] MessageQueueManager.kt - messages already in memory were loaded again from disk when the service started, so contacts were texted twice** → rows already in memory are skipped (`knownRowIds` + `persistMutex`)
 - **[CRITICAL] MessageQueueManager.kt - a message in flight when the user pressed Stop went back into the queue and sending resumed** → tasks carry a `generation`; results from before a Stop are dropped
 - **[CRITICAL] AppDatabase.kt - MIGRATION_11_12 failed for anyone with a duplicated block phrase, so the database could not open** → duplicates are deleted before the unique index is created
@@ -117,7 +125,7 @@ Tracks known bugs, edge cases, and unresolved issues.
 - **[MEDIUM] MainViewModel.kt - `sendTestMessage()` phone validation inconsistent with send pipeline** → now uses `normalizePhone(phoneNumber.trim(), RegionSettings.effectiveRegion)` consistent with other send paths
 
 - Detection inconsistency (some alerts not triggering) → FalseAlarmDetector fully rewritten; Hard Override fires on trusted source + EXTREME_DANGER_PHRASES regardless of keyword match
-- AMBER alerts hard-blocked (2026-04-05) → hard block removed; AMBER alerts now flow through the pipeline like any other alert and can trigger scenarios with matching keywords. Users who want to suppress them can add block phrases like "amber alert" to their scenario.
+- AMBER alerts hard-blocked (2026-04-05) → hard block removed; AMBER alerts now flow through the pipeline like any other alert and can trigger scenarios with matching keywords. Users who want to suppress them can add block phrases like "amber alert" to their scenario. (Reversed 2026-12-23: blocked again.)
 - Dashboard hiding bug (Logs/Alert History disappearing during listening) → removed isCurrentlyListening gate; sections always in layout
 - Input system instability → message input replaced with ModalBottomSheet (keyboard-anchored); trigger keyword input replaced with ModalBottomSheet
 - UI alignment drift (buttons) → trigger preset button fixed to 56dp matching recipients/upload buttons; emoji icons replaced with vector icons (Icons.Filled.Bolt); button row verticalAlignment fixed to CenterVertically

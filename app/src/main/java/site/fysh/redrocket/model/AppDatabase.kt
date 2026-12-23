@@ -10,7 +10,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [Scenario::class, ResponseRecord::class, PastAlert::class, ContactSendHistory::class, LogEntry::class, BlockPhrase::class, PendingMessage::class],
-    version = 12,
+    version = 13,
     exportSchema = true
 )
 @TypeConverters(Converters::class)
@@ -128,6 +128,15 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /** Locks get an end time, so they end even while the app is closed. */
+        private val MIGRATION_12_13 = object : Migration(12, 13) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL("ALTER TABLE `scenarios` ADD COLUMN `unlockAt` INTEGER NOT NULL DEFAULT 0")
+                // Version 12 did not record who set a lock and timed all of them, so they get a full period.
+                database.execSQL("UPDATE `scenarios` SET `unlockAt` = ${System.currentTimeMillis() + AUTO_UNLOCK_MS} WHERE `isLocked` = 1")
+            }
+        }
+
         /**
          * ╔══════════════════════════════════════════════════════════════╗
          * ║  MIGRATION CONTRACT - READ BEFORE BUMPING THE SCHEMA VERSION ║
@@ -156,7 +165,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "emergency_app_database"
                 )
-                .addMigrations(MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12)
+                .addMigrations(MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13)
                 .fallbackToDestructiveMigrationFrom(1, 2, 3, 4, 5)
                 .setJournalMode(RoomDatabase.JournalMode.WRITE_AHEAD_LOGGING)
                 .build()

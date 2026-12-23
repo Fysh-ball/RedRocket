@@ -12,6 +12,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.util.LinkedList
 import java.util.Queue
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Internal data class representing a single message task.
@@ -27,8 +28,14 @@ data class MessageTask(
     val lastAttemptAt: Long = 0,
     val persistenceId: Long = 0,
     /** Queue generation this task was created in - see MessageQueueManager.generation. */
-    val generation: Int = 0
-)
+    val generation: Int = 0,
+    /** Same for every copy of this task, so a late confirmation can find it again. */
+    val uid: Long = nextUid.getAndIncrement()
+) {
+    private companion object {
+        val nextUid = AtomicLong(1)
+    }
+}
 
 /**
  * Live per-message status emitted during active sending.
@@ -87,6 +94,21 @@ class MessageQueueManager(private val pendingDao: PendingMessageDao? = null) {
     /** Row ids already loaded into memory by this process. Guarded by [persistMutex]. */
     private val knownRowIds = HashSet<Long>()
 
+    /**
+     * Tasks confirmed as sent after their send() had already been given up, but not yet back in a
+     * queue. Guarded by [mutex].
+     */
+    private val confirmedLate = HashSet<Long>()
+
+    /** True if the current batch was triggered by a threat to life. Only changes wording, never sending. */
+    @Volatile var isLifeThreatening = false
+        private set
+
+    /** Call after enqueueing. Once a batch is life-threatening it stays so until the queue is empty. */
+    fun noteSeverity(lifeThreatening: Boolean) {
+        if (lifeThreatening) isLifeThreatening = true
+    }
+
     // Live queue status StateFlow
     private val _queueStatus = MutableStateFlow(QueueStatus(0, 0, 0, 0, 0, 0, 0))
     val queueStatusFlow: StateFlow<QueueStatus> = _queueStatus.asStateFlow()
@@ -143,6 +165,7 @@ class MessageQueueManager(private val pendingDao: PendingMessageDao? = null) {
             }
 
             mutex.withLock {
+                if (primaryQueue.isEmpty() && retryQueue.isEmpty() && inFlightCount == 0) isLifeThreatening = false
                 Log.i(TAG, "Enqueuing $scenarioId: adding ${validRecipients.size} recipients to primary queue.")
                 validRecipients.forEachIndexed { index, recipient ->
                     primaryQueue.add(MessageTask(recipient, message, scenarioId, persistenceId = dbIds[index], generation = generation))
@@ -180,6 +203,7 @@ class MessageQueueManager(private val pendingDao: PendingMessageDao? = null) {
     }
 
     suspend fun handleFailure(task: MessageTask) {
+        if (settleIfConfirmedLate(task)) return
         mutex.withLock {
             if (task.generation != generation) return  // queue was cleared while this was in flight
             inFlightCount = (inFlightCount - 1).coerceAtLeast(0)
@@ -212,14 +236,53 @@ class MessageQueueManager(private val pendingDao: PendingMessageDao? = null) {
 
     /**
      * Re-queues a failed task at the end of the retry queue without incrementing retryCount
-     * or enforcing limits. Lazarus cycles messages indefinitely until they succeed.
+     * or enforcing limits. Lazarus decides when a message is given up.
      */
-    suspend fun requeueForLazarus(task: MessageTask) = mutex.withLock {
-        if (task.generation != generation) return@withLock  // queue was cleared while this was in flight
-        inFlightCount = (inFlightCount - 1).coerceAtLeast(0)
-        retryQueue.add(task.copy(lastAttemptAt = System.currentTimeMillis()))
-        Log.d(TAG, "Lazarus re-queued ${maskPhone(task.recipient.phoneNumber)}. Retry queue size: ${retryQueue.size}")
-        emitStatus()
+    suspend fun requeueForLazarus(task: MessageTask) {
+        if (settleIfConfirmedLate(task)) return
+        mutex.withLock {
+            if (task.generation != generation) return  // queue was cleared while this was in flight
+            inFlightCount = (inFlightCount - 1).coerceAtLeast(0)
+            retryQueue.add(task.copy(lastAttemptAt = System.currentTimeMillis()))
+            Log.d(TAG, "Lazarus re-queued ${maskPhone(task.recipient.phoneNumber)}. Retry queue size: ${retryQueue.size}")
+            emitStatus()
+        }
+    }
+
+    /**
+     * Android confirmed [task] as sent after send() had stopped waiting and reported a failure.
+     * Takes it out of the retry or failed queue, so the contact is not texted again.
+     */
+    suspend fun confirmLate(task: MessageTask) {
+        val found = mutex.withLock {
+            if (task.generation != generation) return
+            val waiting = retryQueue.removeAll { it.uid == task.uid } || failedQueue.removeAll { it.uid == task.uid }
+            if (waiting) {
+                successCount++
+                Log.i(TAG, "Late confirmation for ${maskPhone(task.recipient.phoneNumber)} - not retrying.")
+                emitStatus()
+            } else {
+                confirmedLate.add(task.uid)  // being retried right now, or about to be queued
+            }
+            waiting
+        }
+        if (found) deleteRow(task)
+    }
+
+    /** If the send that just failed was confirmed meanwhile, counts it as sent and returns true. */
+    private suspend fun settleIfConfirmedLate(task: MessageTask): Boolean {
+        val confirmed = mutex.withLock { task.generation == generation && confirmedLate.remove(task.uid) }
+        if (confirmed) markSuccess(task)
+        return confirmed
+    }
+
+    private suspend fun deleteRow(task: MessageTask) {
+        if (task.persistenceId == 0L) return
+        try {
+            pendingDao?.delete(task.persistenceId)
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to delete persisted message id=${task.persistenceId}", e)
+        }
     }
 
     suspend fun markSuccess(task: MessageTask? = null) {
@@ -230,13 +293,7 @@ class MessageQueueManager(private val pendingDao: PendingMessageDao? = null) {
             Log.i(TAG, "Task marked as success. Total success: $successCount, In-flight: $inFlightCount")
             emitStatus()
         }
-        if (task != null && task.persistenceId != 0L) {
-            try {
-                pendingDao?.delete(task.persistenceId)
-            } catch (e: Exception) {
-                Log.e(TAG, "Failed to delete persisted message id=${task.persistenceId}", e)
-            }
-        }
+        if (task != null) deleteRow(task)
     }
 
     /** Called by LazarusRetrySystem when a retried message eventually succeeds. */
@@ -250,6 +307,8 @@ class MessageQueueManager(private val pendingDao: PendingMessageDao? = null) {
         mutex.withLock {
             generation++
             Log.i(TAG, "Clearing all queues.")
+            confirmedLate.clear()
+            isLifeThreatening = false
             primaryQueue.clear()
             retryQueue.clear()
             failedQueue.clear()
@@ -282,6 +341,8 @@ class MessageQueueManager(private val pendingDao: PendingMessageDao? = null) {
         mutex.withLock {
             generation++
             Log.i(TAG, "Hard reset: clearing all queues and counters.")
+            confirmedLate.clear()
+            isLifeThreatening = false
             primaryQueue.clear()
             retryQueue.clear()
             failedQueue.clear()
@@ -308,6 +369,7 @@ class MessageQueueManager(private val pendingDao: PendingMessageDao? = null) {
         val idle = mutex.withLock {
             val isIdle = primaryQueue.isEmpty() && retryQueue.isEmpty() && inFlightCount == 0
             if (isIdle) {
+                confirmedLate.clear()
                 failedQueue.clear()
                 successCount = 0
                 retrySuccessCount = 0
@@ -328,23 +390,26 @@ class MessageQueueManager(private val pendingDao: PendingMessageDao? = null) {
     }
 
     /**
-     * Moves all remaining retry-queue items into the failed queue.
-     * Called by LazarusRetrySystem when it exits early (keepTrying=OFF or circuit breaker)
+     * Moves retry-queue items added at or before [queuedBefore] into the failed queue; all of them by
+     * default. Called by LazarusRetrySystem when it gives messages up (keepTrying=OFF or too old)
      * so the service's processQueue loop does not re-enter Lazarus.
      */
-    suspend fun moveRetriesToFailed() {
-        mutex.withLock {
-            if (retryQueue.isEmpty()) return
-            val count = retryQueue.size
-            failedQueue.addAll(retryQueue)
-            retryQueue.clear()
-            Log.w(TAG, "Moved $count retry item(s) to failed queue.")
+    suspend fun moveRetriesToFailed(queuedBefore: Long = Long.MAX_VALUE) {
+        val moved = mutex.withLock {
+            val old = retryQueue.filter { it.addedAt <= queuedBefore }
+            if (old.isEmpty()) return
+            retryQueue.removeAll(old)
+            failedQueue.addAll(old)
+            Log.w(TAG, "Moved ${old.size} retry item(s) to failed queue.")
             emitStatus()
+            old
         }
-        try {
-            pendingDao?.moveAllRetriesToFailed()
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed to move persisted retries to failed", e)
+        moved.filter { it.persistenceId != 0L }.forEach { task ->
+            try {
+                pendingDao?.markFailed(task.persistenceId)
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to mark persisted message id=${task.persistenceId} as failed", e)
+            }
         }
     }
 
@@ -390,6 +455,7 @@ class MessageQueueManager(private val pendingDao: PendingMessageDao? = null) {
                                 message = pm.message,
                                 scenarioId = pm.scenarioId,
                                 retryCount = pm.retryCount,
+                                addedAt = pm.createdAt,
                                 persistenceId = pm.id,
                                 generation = generation
                             )
@@ -402,6 +468,7 @@ class MessageQueueManager(private val pendingDao: PendingMessageDao? = null) {
                                 message = pm.message,
                                 scenarioId = pm.scenarioId,
                                 retryCount = pm.retryCount,
+                                addedAt = pm.createdAt,
                                 persistenceId = pm.id,
                                 generation = generation
                             )

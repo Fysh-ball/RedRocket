@@ -18,6 +18,7 @@ class AppSettings(private val context: Context) {
         val FAILURE_RATE        = doublePreferencesKey("failure_rate")
         val FORCE_SEQUENTIAL    = booleanPreferencesKey("force_sequential")
         val WIDE_SPREAD_ENABLED = booleanPreferencesKey("wide_spread_enabled")
+        val ALLOW_TEST_ALERTS   = booleanPreferencesKey("allow_test_alerts")
         val LAST_SCENARIO_ID    = stringPreferencesKey("last_scenario_id")
         val THEME               = stringPreferencesKey("theme")
         val REPLY_LISTEN_HOURS  = intPreferencesKey("reply_listen_hours")
@@ -35,6 +36,8 @@ class AppSettings(private val context: Context) {
     val failureRate: Flow<Double>      = context.dataStore.data.map { it[FAILURE_RATE] ?: 0.0 }
     val forceSequential: Flow<Boolean> = context.dataStore.data.map { it[FORCE_SEQUENTIAL] ?: false }
     val wideSpreadEnabled: Flow<Boolean> = context.dataStore.data.map { it[WIDE_SPREAD_ENABLED] ?: false }
+    /** Off by default: test broadcasts then never send. On: they send, marked as a test. */
+    val allowTestAlerts: Flow<Boolean> = context.dataStore.data.map { it[ALLOW_TEST_ALERTS] ?: false }
     val lastScenarioId: Flow<String?>  = context.dataStore.data.map { it[LAST_SCENARIO_ID] }
     val theme: Flow<String>            = context.dataStore.data.map { it[THEME] ?: "SYSTEM" }
     val replyListenHours: Flow<Int>    = context.dataStore.data.map { it[REPLY_LISTEN_HOURS] ?: 1 }
@@ -64,6 +67,10 @@ class AppSettings(private val context: Context) {
 
     suspend fun setWideSpreadEnabled(enabled: Boolean) {
         context.dataStore.edit { it[WIDE_SPREAD_ENABLED] = enabled }
+    }
+
+    suspend fun setAllowTestAlerts(enabled: Boolean) {
+        context.dataStore.edit { it[ALLOW_TEST_ALERTS] = enabled }
     }
 
     suspend fun setLastScenarioId(id: String) {

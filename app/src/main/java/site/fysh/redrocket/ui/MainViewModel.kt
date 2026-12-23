@@ -153,6 +153,11 @@ class MainViewModel(
             }
         }
         viewModelScope.launch {
+            settings.allowTestAlerts.collect { allowed ->
+                _uiState.update { it.copy(allowTestAlerts = allowed) }
+            }
+        }
+        viewModelScope.launch {
             settings.alertSensitivity.collect { sensitivityStr ->
                 val sensitivity = try { AlertSensitivity.valueOf(sensitivityStr) } catch (_: Exception) { AlertSensitivity.MEDIUM }
                 _uiState.update { it.copy(alertSensitivity = sensitivity) }
@@ -230,6 +235,7 @@ class MainViewModel(
                             editing.copy(
                                 name = stored.name,
                                 isLocked = stored.isLocked,
+                                unlockAt = stored.unlockAt,
                                 isFavorite = stored.isFavorite,
                                 orderIndex = stored.orderIndex
                             )
@@ -362,29 +368,20 @@ class MainViewModel(
             }
         }
 
-        // Auto-unlock any scenarios that have been locked for more than 4 hours.
-        // Without a lockedAt column we cannot know the exact lock time, so we
-        // schedule a fresh 4h timer for every locked scenario on each app launch.
-        // This is conservative but ensures locks always clear eventually.
+        // Shows a lock ending while the app is open. Sending does not depend on this: every send
+        // path releases expired locks itself (ScenarioDao.getScenariosForSending).
         viewModelScope.launch {
-            val scenarios = scenarioDao.getAllScenariosOnce()
-            scenarios.filter { it.isLocked }.forEach { scenario ->
-                scheduleAutoUnlock(scenario.id)
+            scenarioDao.getAllScenarios().collectLatest { scenarios ->
+                val nextUnlock = scenarios.filter { it.isLocked && it.unlockAt > 0 }
+                    .minOfOrNull { it.unlockAt } ?: return@collectLatest
+                do {
+                    delay((nextUnlock - System.currentTimeMillis()).coerceIn(0L, AUTO_UNLOCK_MS) + 1_000L)
+                } while (scenarioDao.releaseExpiredLocks(System.currentTimeMillis()) == 0)
+                Log.i(TAG, "Scenario lock ended by itself")
             }
         }
 
         startMonitoring()
-    }
-
-    private fun scheduleAutoUnlock(scenarioId: String, delayMs: Long = 4 * 60 * 60 * 1000L) {
-        viewModelScope.launch {
-            delay(delayMs)
-            val scenario = scenarioDao.getScenarioById(scenarioId) ?: return@launch
-            if (scenario.isLocked) {
-                scenarioDao.setLocked(scenarioId, false)
-                Log.i(TAG, "Scenario '${scenario.name}' auto-unlocked after ${delayMs / 3600000}h")
-            }
-        }
     }
 
     private fun startMonitoring() {
@@ -427,7 +424,8 @@ class MainViewModel(
                             failedCount = failedCount,
                             isSending = remaining > 0,
                             elapsedTimeSeconds = frozenElapsed,
-                            statusIndicators = indicators
+                            statusIndicators = indicators,
+                            batteryAdvice = app.lazarusSystem.batteryAdvice()
                         )
                         if (isCompleted && !state.showSuccessPopup) {
                             Log.i(TAG, "All messages processed. Showing completion popup. success=${status.successCount} failed=${status.failedCount}")
@@ -797,6 +795,7 @@ class MainViewModel(
             val restored = previous.copy(
                 name = current.name,
                 isLocked = current.isLocked,
+                unlockAt = current.unlockAt,
                 isFavorite = current.isFavorite,
                 orderIndex = current.orderIndex
             )
@@ -903,7 +902,7 @@ class MainViewModel(
             hasUnsavedEdit = false
             scenarioDao.saveContent(_uiState.value.currentScenario)
         }
-        val allScenarios = scenarioDao.getAllScenariosOnce()
+        val allScenarios = scenarioDao.getScenariosForSending()
         val validScenarios = allScenarios.filter { it.isValid() && !it.isLocked }
         val totalRecipients = validScenarios.sumOf { it.allRecipients().size }
 
@@ -941,7 +940,6 @@ class MainViewModel(
                         if (_uiState.value.currentScenario.id == scenario.id) {
                             _uiState.update { state -> state.copy(currentScenario = state.currentScenario.copy(isLocked = true)) }
                         }
-                        scheduleAutoUnlock(scenario.id)
                     }
                     viewModelScope.launch {
                         val historyDao = app.database.contactSendHistoryDao()
@@ -993,7 +991,7 @@ class MainViewModel(
                 scenarioDao.setLocked(scenarioId, lock)
                 Log.i(TAG, "[LOCKOUT] Scenario '${it.name}' ${if (lock) "LOCKED" else "UNLOCKED"} by user.")
                 if (_uiState.value.currentScenario.id == scenarioId) {
-                    _uiState.update { state -> state.copy(currentScenario = state.currentScenario.copy(isLocked = lock)) }
+                    _uiState.update { state -> state.copy(currentScenario = state.currentScenario.copy(isLocked = lock, unlockAt = 0L)) }
                 }
             }
         }
@@ -1108,6 +1106,10 @@ class MainViewModel(
         viewModelScope.launch {
             settings.setWideSpreadEnabled(enabled)
         }
+    }
+
+    fun toggleAllowTestAlerts(enabled: Boolean) {
+        viewModelScope.launch { settings.setAllowTestAlerts(enabled) }
     }
 
     fun onLocationEnrichmentToggle(enabled: Boolean) {
@@ -1380,6 +1382,7 @@ class MainViewModel(
                 val scenarios = backup?.scenarios.orEmpty().map { s ->
                     s.copy(
                         id = UUID.randomUUID().toString(),
+                        unlockAt = 0L,
                         isLocked = false,  // a lock from the old device would silently block sending here
                         recipients = s.recipients.orEmpty(),
                         name = s.name ?: "Imported Scenario",
@@ -1545,6 +1548,8 @@ data class MainUiState(
     val isFirstLaunch: Boolean = false,
     val isInitializing: Boolean = true,
     val isWideSpreadEnabled: Boolean = false,
+    val allowTestAlerts: Boolean = false,
+    val batteryAdvice: String? = null,
     val isManualCountdownActive: Boolean = false,
     val manualCountdownSeconds: Int = 0,
     val currentCaptcha: String = "",

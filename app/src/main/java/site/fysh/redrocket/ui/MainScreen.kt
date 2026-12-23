@@ -36,6 +36,7 @@ import androidx.compose.material.icons.filled.SystemUpdateAlt
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -548,7 +549,14 @@ fun MainScreen(viewModel: MainViewModel) {
                                     color = MaterialTheme.colorScheme.onErrorContainer
                                 )
                                 Text(
-                                    "Triggers are blocked until this scenario is reset.",
+                                    if (uiState.currentScenario.unlockAt > 0) {
+                                        "Already sent. Unlocks by itself at " +
+                                            android.text.format.DateFormat.getTimeFormat(context)
+                                                .format(java.util.Date(uiState.currentScenario.unlockAt)) +
+                                            ", or reset it now."
+                                    } else {
+                                        "Triggers are blocked until this scenario is reset."
+                                    },
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.7f)
                                 )
@@ -652,7 +660,24 @@ fun MainScreen(viewModel: MainViewModel) {
                 }
             }
 
-            if (uiState.isSending || uiState.isManualCountdownActive || uiState.showSuccessPopup) {
+            // Hiding lasts only while retrying: a new send or the final result shows the popup again
+            var retryPopupHidden by rememberSaveable { mutableStateOf(false) }
+            LaunchedEffect(uiState.statusIndicators.retrying, uiState.isManualCountdownActive) {
+                if (!uiState.statusIndicators.retrying || uiState.isManualCountdownActive) retryPopupHidden = false
+            }
+            val showStatusPopup = uiState.isSending || uiState.isManualCountdownActive || uiState.showSuccessPopup
+            if (showStatusPopup && retryPopupHidden) {
+                Button(
+                    onClick = { retryPopupHidden = false },
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(16.dp)
+                        .fillMaxWidth()
+                        .height(56.dp)
+                ) {
+                    Text("Still retrying failed messages - show")
+                }
+            } else if (showStatusPopup) {
                 Box(modifier = Modifier.align(Alignment.BottomCenter)) {
                     StatusPopup(
                         sendState = uiState.currentSendState,
@@ -663,6 +688,8 @@ fun MainScreen(viewModel: MainViewModel) {
                         isKeepTrying = uiState.isKeepTryingEnabled,
                         onKeepTryingToggle = { viewModel.toggleKeepTrying(it) },
                         statusIndicators = uiState.statusIndicators,
+                        batteryAdvice = uiState.batteryAdvice,
+                        onHide = { retryPopupHidden = true },
                         countdownSeconds = if (uiState.isManualCountdownActive) uiState.manualCountdownSeconds else null,
                         onCancel = {
                             if (uiState.isManualCountdownActive) {
@@ -688,6 +715,7 @@ fun MainScreen(viewModel: MainViewModel) {
                     onToggleDebug = { viewModel.toggleDebug(it) },
                     onForceSequentialChange = { viewModel.toggleForceSequential(it) },
                     onWideSpreadToggle = { viewModel.toggleWideSpread(it) },
+                    onAllowTestAlertsToggle = { viewModel.toggleAllowTestAlerts(it) },
                     onFailureRateChange = { viewModel.setFailureRate(it) },
                     onThemeChange = { viewModel.setTheme(it) },
                     onReplyListenHoursChange = { viewModel.setReplyListenHours(it) },
