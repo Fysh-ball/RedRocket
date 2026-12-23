@@ -25,7 +25,9 @@ data class MessageTask(
     val retryCount: Int = 0,
     val addedAt: Long = System.currentTimeMillis(),
     val lastAttemptAt: Long = 0,
-    val persistenceId: Long = 0
+    val persistenceId: Long = 0,
+    /** Queue generation this task was created in - see MessageQueueManager.generation. */
+    val generation: Int = 0
 )
 
 /**
@@ -68,6 +70,23 @@ class MessageQueueManager(private val pendingDao: PendingMessageDao? = null) {
     private var totalEnqueued = 0
     private var inFlightCount = 0
 
+    /**
+     * Bumped every time the queues are cleared. A task polled before a clear can still report back
+     * afterwards (the service coroutine is cancelled asynchronously); without this check the
+     * stopped message would be put back in the retry queue and go out with the NEXT send.
+     */
+    private var generation = 0
+
+    /**
+     * Serializes "write rows + add to memory" against restoreFromDisk() and clears, so a row that is
+     * on disk but not yet in memory can never be mistaken for one left behind by a dead process.
+     * Always taken before [mutex], never after.
+     */
+    private val persistMutex = Mutex()
+
+    /** Row ids already loaded into memory by this process. Guarded by [persistMutex]. */
+    private val knownRowIds = HashSet<Long>()
+
     // Live queue status StateFlow
     private val _queueStatus = MutableStateFlow(QueueStatus(0, 0, 0, 0, 0, 0, 0))
     val queueStatusFlow: StateFlow<QueueStatus> = _queueStatus.asStateFlow()
@@ -105,30 +124,33 @@ class MessageQueueManager(private val pendingDao: PendingMessageDao? = null) {
             Log.w(TAG, "Filtered ${recipients.size - validRecipients.size} invalid recipient(s) from scenario $scenarioId")
         }
 
-        // Persist to Room outside the mutex to avoid holding the lock during I/O
-        val dbIds = validRecipients.map { recipient ->
-            try {
-                pendingDao?.insert(
-                    PendingMessage(
-                        recipientName = recipient.name,
-                        recipientPhone = recipient.phoneNumber,
-                        message = message,
-                        scenarioId = scenarioId
-                    )
-                ) ?: 0L
-            } catch (e: Exception) {
-                Log.e(TAG, "Failed to persist pending message for ${maskPhone(recipient.phoneNumber)}", e)
-                0L
+        // Persist to Room outside the main mutex to avoid blocking queue operations during I/O
+        persistMutex.withLock {
+            val dbIds = validRecipients.map { recipient ->
+                try {
+                    pendingDao?.insert(
+                        PendingMessage(
+                            recipientName = recipient.name,
+                            recipientPhone = recipient.phoneNumber,
+                            message = message,
+                            scenarioId = scenarioId
+                        )
+                    ) ?: 0L
+                } catch (e: Exception) {
+                    Log.e(TAG, "Failed to persist pending message for ${maskPhone(recipient.phoneNumber)}", e)
+                    0L
+                }
             }
-        }
 
-        mutex.withLock {
-            Log.i(TAG, "Enqueuing $scenarioId: adding ${validRecipients.size} recipients to primary queue.")
-            validRecipients.forEachIndexed { index, recipient ->
-                primaryQueue.add(MessageTask(recipient, message, scenarioId, persistenceId = dbIds[index]))
+            mutex.withLock {
+                Log.i(TAG, "Enqueuing $scenarioId: adding ${validRecipients.size} recipients to primary queue.")
+                validRecipients.forEachIndexed { index, recipient ->
+                    primaryQueue.add(MessageTask(recipient, message, scenarioId, persistenceId = dbIds[index], generation = generation))
+                }
+                totalEnqueued += validRecipients.size
+                emitStatus()
             }
-            totalEnqueued += validRecipients.size
-            emitStatus()
+            knownRowIds.addAll(dbIds)
         }
     }
 
@@ -159,6 +181,7 @@ class MessageQueueManager(private val pendingDao: PendingMessageDao? = null) {
 
     suspend fun handleFailure(task: MessageTask) {
         mutex.withLock {
+            if (task.generation != generation) return  // queue was cleared while this was in flight
             inFlightCount = (inFlightCount - 1).coerceAtLeast(0)
             val updated = task.copy(
                 retryCount = task.retryCount + 1,
@@ -192,6 +215,7 @@ class MessageQueueManager(private val pendingDao: PendingMessageDao? = null) {
      * or enforcing limits. Lazarus cycles messages indefinitely until they succeed.
      */
     suspend fun requeueForLazarus(task: MessageTask) = mutex.withLock {
+        if (task.generation != generation) return@withLock  // queue was cleared while this was in flight
         inFlightCount = (inFlightCount - 1).coerceAtLeast(0)
         retryQueue.add(task.copy(lastAttemptAt = System.currentTimeMillis()))
         Log.d(TAG, "Lazarus re-queued ${maskPhone(task.recipient.phoneNumber)}. Retry queue size: ${retryQueue.size}")
@@ -200,6 +224,7 @@ class MessageQueueManager(private val pendingDao: PendingMessageDao? = null) {
 
     suspend fun markSuccess(task: MessageTask? = null) {
         mutex.withLock {
+            if (task != null && task.generation != generation) return  // queue was cleared while in flight
             inFlightCount = (inFlightCount - 1).coerceAtLeast(0)
             successCount++
             Log.i(TAG, "Task marked as success. Total success: $successCount, In-flight: $inFlightCount")
@@ -221,8 +246,9 @@ class MessageQueueManager(private val pendingDao: PendingMessageDao? = null) {
         emitStatus()
     }
 
-    suspend fun clearQueue() {
+    suspend fun clearQueue() = persistMutex.withLock {
         mutex.withLock {
+            generation++
             Log.i(TAG, "Clearing all queues.")
             primaryQueue.clear()
             retryQueue.clear()
@@ -252,8 +278,9 @@ class MessageQueueManager(private val pendingDao: PendingMessageDao? = null) {
         }
     }
 
-    suspend fun hardReset() {
+    suspend fun hardReset() = persistMutex.withLock {
         mutex.withLock {
+            generation++
             Log.i(TAG, "Hard reset: clearing all queues and counters.")
             primaryQueue.clear()
             retryQueue.clear()
@@ -270,6 +297,34 @@ class MessageQueueManager(private val pendingDao: PendingMessageDao? = null) {
         } catch (e: Exception) {
             Log.e(TAG, "Failed to clear persisted messages on hard reset", e)
         }
+        Unit
+    }
+
+    /**
+     * Clears the counters of a finished send. Returns false and changes nothing if messages are
+     * queued or in flight, e.g. an alert that fired while the completion screen was open.
+     */
+    suspend fun resetIfIdle(): Boolean = persistMutex.withLock {
+        val idle = mutex.withLock {
+            val isIdle = primaryQueue.isEmpty() && retryQueue.isEmpty() && inFlightCount == 0
+            if (isIdle) {
+                failedQueue.clear()
+                successCount = 0
+                retrySuccessCount = 0
+                totalEnqueued = 0
+                _currentMessageStatus.value = null
+                emitStatus()
+            }
+            isIdle
+        }
+        if (idle) {
+            try {
+                pendingDao?.deleteAll()
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to clear finished messages", e)
+            }
+        }
+        idle
     }
 
     /**
@@ -315,44 +370,52 @@ class MessageQueueManager(private val pendingDao: PendingMessageDao? = null) {
 
     /**
      * Restores pending and retry messages from Room into the in-memory queues.
-     * Called on service restart after process death to recover any unsent messages.
+     * Called on every service start to recover messages left unsent by a dead process.
+     * enqueueScenario() writes the same rows for messages that are already in memory, so rows this
+     * process has loaded before are skipped - otherwise every contact would be messaged twice.
      */
     suspend fun restoreFromDisk() {
         val dao = pendingDao ?: return
-        try {
-            val pending = dao.getPending()
-            val retries = dao.getRetries()
-            if (pending.isEmpty() && retries.isEmpty()) return
+        persistMutex.withLock {
+            try {
+                val pending = dao.getPending().filter { it.id !in knownRowIds }
+                val retries = dao.getRetries().filter { it.id !in knownRowIds }
+                if (pending.isEmpty() && retries.isEmpty()) return
 
-            mutex.withLock {
-                pending.forEach { pm ->
-                    primaryQueue.add(
-                        MessageTask(
-                            recipient = Recipient(pm.recipientName, pm.recipientPhone),
-                            message = pm.message,
-                            scenarioId = pm.scenarioId,
-                            retryCount = pm.retryCount,
-                            persistenceId = pm.id
+                mutex.withLock {
+                    pending.forEach { pm ->
+                        primaryQueue.add(
+                            MessageTask(
+                                recipient = Recipient(pm.recipientName, pm.recipientPhone),
+                                message = pm.message,
+                                scenarioId = pm.scenarioId,
+                                retryCount = pm.retryCount,
+                                persistenceId = pm.id,
+                                generation = generation
+                            )
                         )
-                    )
-                }
-                retries.forEach { pm ->
-                    retryQueue.add(
-                        MessageTask(
-                            recipient = Recipient(pm.recipientName, pm.recipientPhone),
-                            message = pm.message,
-                            scenarioId = pm.scenarioId,
-                            retryCount = pm.retryCount,
-                            persistenceId = pm.id
+                    }
+                    retries.forEach { pm ->
+                        retryQueue.add(
+                            MessageTask(
+                                recipient = Recipient(pm.recipientName, pm.recipientPhone),
+                                message = pm.message,
+                                scenarioId = pm.scenarioId,
+                                retryCount = pm.retryCount,
+                                persistenceId = pm.id,
+                                generation = generation
+                            )
                         )
-                    )
+                    }
+                    totalEnqueued += pending.size + retries.size
+                    emitStatus()
                 }
-                totalEnqueued += pending.size + retries.size
-                emitStatus()
+                pending.forEach { knownRowIds.add(it.id) }
+                retries.forEach { knownRowIds.add(it.id) }
+                Log.i(TAG, "Restored ${pending.size} pending + ${retries.size} retry messages from disk.")
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to restore messages from disk", e)
             }
-            Log.i(TAG, "Restored ${pending.size} pending + ${retries.size} retry messages from disk.")
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed to restore messages from disk", e)
         }
     }
 }

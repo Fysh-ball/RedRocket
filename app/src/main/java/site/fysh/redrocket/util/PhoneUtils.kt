@@ -20,7 +20,9 @@ package site.fysh.redrocket.util
  *     for the international form - a mismatch. Both are normalized to 9-digit subscriber form.
  *   IN (+91): "+919876543210" (12 digits) → "9876543210" (10 digits). takeLast(10) works
  *     already but the explicit rule is cleaner.
- *   All other regions: standard takeLast(10) behavior.
+ *   Regions in DIAL_PLANS (most of Europe, Asia, Africa, Latin America): the country code and
+ *     the domestic trunk prefix are both removed, so "06 12…" matches "+33 6 12…".
+ *   All other regions: digits only.
  *
  * A complete solution for all edge cases requires libphonenumber.
  */
@@ -67,11 +69,62 @@ fun normalizePhone(number: String, regionCode: String): String {
             else if (digits.length > 10 && !hasPlus) digits.takeLast(10)
             else digits
         }
-        else -> {
-            if (hasPlus || digits.length <= 10) digits
-            else digits
-        }
+        else -> normalizeWithDialPlan(digits, hasPlus, DIAL_PLANS[regionCode.uppercase()])
     }
+}
+
+/**
+ * How a country writes its own numbers. [trunk] is the prefix dialled domestically and dropped
+ * internationally ("06 12…" / "+33 6 12…"); null where none exists. [trunkedLength] is set
+ * where the trunk digit can also start a real number, so it is only stripped at that length.
+ */
+private class DialPlan(val countryCode: String, val trunk: String? = "0", val trunkedLength: Int? = null)
+
+private val DIAL_PLANS: Map<String, DialPlan> = buildMap {
+    // Countries with a "0" trunk prefix
+    mapOf(
+        "FR" to "33", "DE" to "49", "AT" to "43", "CH" to "41", "BE" to "32", "NL" to "31", "SE" to "46",
+        "FI" to "358", "IE" to "353", "TR" to "90", "UA" to "380", "RO" to "40", "BG" to "359", "RS" to "381",
+        "HR" to "385", "SI" to "386", "SK" to "421", "AL" to "355", "BA" to "387", "MK" to "389", "ME" to "382",
+        "MD" to "373", "IL" to "972", "ZA" to "27", "EG" to "20", "MA" to "212", "DZ" to "213", "KE" to "254",
+        "NG" to "234", "GH" to "233", "TZ" to "255", "UG" to "256", "JP" to "81", "KR" to "82", "TW" to "886",
+        "CN" to "86", "TH" to "66", "VN" to "84", "MY" to "60", "ID" to "62", "PH" to "63", "PK" to "92",
+        "BD" to "880", "LK" to "94", "NP" to "977", "KH" to "855", "MM" to "95", "AE" to "971", "SA" to "966",
+        "JO" to "962", "IQ" to "964", "IR" to "98", "LB" to "961", "AM" to "374", "AZ" to "994", "BR" to "55",
+        "PE" to "51", "VE" to "58", "EC" to "593", "PY" to "595", "UY" to "598"
+    ).forEach { (region, code) -> put(region, DialPlan(code)) }
+    // Countries where the full number is always dialled
+    mapOf(
+        "ES" to "34", "PT" to "351", "IT" to "39", "GR" to "30", "DK" to "45", "NO" to "47", "PL" to "48",
+        "CZ" to "420", "EE" to "372", "LV" to "371", "IS" to "354", "LU" to "352", "MT" to "356", "CY" to "357",
+        "MX" to "52", "CL" to "56", "CO" to "57", "CR" to "506", "PA" to "507", "GT" to "502", "SV" to "503",
+        "HN" to "504", "NI" to "505", "HK" to "852", "SG" to "65", "QA" to "974", "KW" to "965", "BH" to "973",
+        "OM" to "968"
+    ).forEach { (region, code) -> put(region, DialPlan(code, trunk = null)) }
+    put("HU", DialPlan("36", trunk = "06"))
+    put("LT", DialPlan("370", trunk = "8", trunkedLength = 9))
+    put("RU", DialPlan("7", trunk = "8", trunkedLength = 11))
+    put("KZ", DialPlan("7", trunk = "8", trunkedLength = 11))
+    put("BY", DialPlan("375", trunk = "80", trunkedLength = 11))
+}
+
+/** Reduces both the domestic and the "+CC" / "00CC" spelling of a number to its national digits. */
+private fun normalizeWithDialPlan(digits: String, hasPlus: Boolean, plan: DialPlan?): String {
+    if (plan == null) return digits
+    val international = when {
+        hasPlus -> digits
+        digits.startsWith("00") -> digits.drop(2)
+        else -> null
+    }
+    if (international != null) {
+        if (!international.startsWith(plan.countryCode)) return international
+        val national = international.drop(plan.countryCode.length)
+        // "+33 (0)6 12…" - the bracketed trunk 0 is common in saved contacts
+        return if (plan.trunk == "0") national.removePrefix("0") else national
+    }
+    val trunk = plan.trunk ?: return digits
+    val hasTrunk = digits.startsWith(trunk) && (plan.trunkedLength == null || digits.length == plan.trunkedLength)
+    return if (hasTrunk) digits.drop(trunk.length) else digits
 }
 
 /** Masks a phone number for safe logging: "+1555****67" */

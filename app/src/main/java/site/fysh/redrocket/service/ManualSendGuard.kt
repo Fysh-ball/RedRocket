@@ -5,6 +5,7 @@ import site.fysh.redrocket.model.Recipient
 import site.fysh.redrocket.model.Scenario
 import site.fysh.redrocket.model.ScenarioDao
 import site.fysh.redrocket.queue.MessageQueueManager
+import site.fysh.redrocket.util.RegionSettings
 import site.fysh.redrocket.util.normalizePhone
 import kotlinx.coroutines.*
 import kotlin.random.Random
@@ -46,7 +47,7 @@ class ManualSendGuard(
 
         countdownJob?.cancel()
         countdownJob = scope.launch {
-            for (i in 4 downTo 1) {
+            for (i in 5 downTo 1) {
                 onCountdownTick(i)
                 delay(1000)
             }
@@ -70,7 +71,7 @@ class ManualSendGuard(
                     for (group in scenario.groups) {
                         if (group.recipients.isNotEmpty() && group.message.isNotBlank()) {
                             val deduped = group.recipients.filter { r ->
-                                val norm = normalizePhone(r.phoneNumber)
+                                val norm = normalizePhone(r.phoneNumber, RegionSettings.effectiveRegion)
                                 enqueuedPhones.add(norm)
                             }
                             if (deduped.isNotEmpty()) {

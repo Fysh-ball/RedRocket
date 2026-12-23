@@ -40,22 +40,22 @@ class MockSmsSender(
         adaptiveController.reportResult(firstResult)
 
         if (firstResult) {
-            Log.d(TAG, "[MOCK] COMPLETE (Attempt 1): ${task.recipient.phoneNumber}")
+            Log.d(TAG, "[MOCK] COMPLETE (Attempt 1): ${maskPhone(task.recipient.phoneNumber)}")
             queueManager.markSuccess(task)
             return true
         }
 
-        Log.e(TAG, "[MOCK] FAILED (Attempt 1): ${task.recipient.phoneNumber}")
+        Log.e(TAG, "[MOCK] FAILED (Attempt 1): ${maskPhone(task.recipient.phoneNumber)}")
 
         // Retry without reporting to adaptive controller
         for (attempt in 2..maxAttempts) {
             delay(200L)
             if (random.nextDouble() >= failureRate) {
-                Log.d(TAG, "[MOCK] COMPLETE (Attempt $attempt): ${task.recipient.phoneNumber}")
+                Log.d(TAG, "[MOCK] COMPLETE (Attempt $attempt): ${maskPhone(task.recipient.phoneNumber)}")
                 queueManager.markSuccess(task)
                 return true
             }
-            Log.e(TAG, "[MOCK] FAILED (Attempt $attempt): ${task.recipient.phoneNumber}")
+            Log.e(TAG, "[MOCK] FAILED (Attempt $attempt): ${maskPhone(task.recipient.phoneNumber)}")
         }
 
         // Caller contract: a `false` return must be matched by exactly one handleFailure() call

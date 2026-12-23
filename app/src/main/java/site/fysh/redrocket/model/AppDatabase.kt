@@ -121,6 +121,9 @@ abstract class AppDatabase : RoomDatabase() {
         private val MIGRATION_11_12 = object : Migration(11, 12) {
             override fun migrate(database: SupportSQLiteDatabase) {
                 database.execSQL("CREATE INDEX IF NOT EXISTS `index_pending_messages_status` ON `pending_messages` (`status`)")
+                // Older versions allowed the same phrase twice; the unique index would then fail and
+                // the app could not open its database at all.
+                database.execSQL("DELETE FROM `block_phrases` WHERE `id` NOT IN (SELECT MIN(`id`) FROM `block_phrases` GROUP BY `phrase`)")
                 database.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_block_phrases_phrase` ON `block_phrases` (`phrase`)")
             }
         }
@@ -147,6 +150,7 @@ abstract class AppDatabase : RoomDatabase() {
          */
         fun getDatabase(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
+                INSTANCE?.let { return it }
                 val instance = Room.databaseBuilder(
                     context.applicationContext,
                     AppDatabase::class.java,

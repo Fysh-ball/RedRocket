@@ -26,6 +26,39 @@ interface ScenarioDao {
     @Query("UPDATE scenarios SET isLocked = 1 WHERE id = :id AND isLocked = 0")
     suspend fun lockIfUnlocked(id: String): Int
 
+    @Query("UPDATE scenarios SET isLocked = :locked WHERE id = :id")
+    suspend fun setLocked(id: String, locked: Boolean)
+
+    @Query("UPDATE scenarios SET isFavorite = NOT isFavorite WHERE id = :id")
+    suspend fun toggleFavorite(id: String)
+
+    @Query("UPDATE scenarios SET name = :name WHERE id = :id")
+    suspend fun rename(id: String, name: String)
+
+    @Query("UPDATE scenarios SET orderIndex = :orderIndex WHERE id = :id")
+    suspend fun setOrderIndex(id: String, orderIndex: Int)
+
+    @Transaction
+    suspend fun saveOrder(ids: List<String>) {
+        ids.forEachIndexed { index, id -> setOrderIndex(id, index) }
+    }
+
+    /**
+     * Saves edited content (keywords, groups, messages) and nothing else. The editor holds a copy
+     * that may be older than the row: writing all of it back could undo a lock set by an alert that
+     * fired meanwhile, and the same alert would then send again. A deleted scenario stays deleted.
+     */
+    @Transaction
+    suspend fun saveContent(edited: Scenario) {
+        val stored = getScenarioById(edited.id) ?: return
+        insertScenario(edited.copy(
+            name = stored.name,
+            isLocked = stored.isLocked,
+            isFavorite = stored.isFavorite,
+            orderIndex = stored.orderIndex
+        ))
+    }
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertScenarios(scenarios: List<Scenario>)
 

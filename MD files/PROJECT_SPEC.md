@@ -86,7 +86,7 @@ Three states:
 - **SEQUENTIAL**: serial, 200ms delay
 - **LAZARUS**: retry mode, 200ms delay
 
-Transitions: 5 consecutive failures → SEQUENTIAL. 5 consecutive successes → back to MULTI_THREADED.
+Transitions: 3 consecutive failures → SEQUENTIAL. 5 consecutive successes → back to MULTI_THREADED.
 
 #### Rate limiter
 - Minimum 150ms between every send (carrier compliance)

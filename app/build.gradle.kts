@@ -31,7 +31,8 @@ android {
 
     signingConfigs {
         create("release") {
-            storeFile = file(localProps.getProperty("KEYSTORE_PATH", ""))
+            // file("") throws, so without this check nobody can build a fresh clone, not even debug.
+            localProps.getProperty("KEYSTORE_PATH")?.takeIf { it.isNotBlank() }?.let { storeFile = file(it) }
             storePassword = localProps.getProperty("KEYSTORE_PASSWORD", "")
             keyAlias = localProps.getProperty("KEY_ALIAS", "")
             keyPassword = localProps.getProperty("KEY_PASSWORD", "")

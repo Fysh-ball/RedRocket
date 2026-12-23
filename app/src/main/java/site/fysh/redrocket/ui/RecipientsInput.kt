@@ -353,7 +353,7 @@ fun MultiContactPickerDialog(
                     }
                 }
             }
-            tempContacts.distinctBy { normalizePhone(it.phoneNumber) }
+            tempContacts.distinctBy { normalizePhone(it.phoneNumber, RegionSettings.effectiveRegion) }
         }
         contactList = loaded
     }
@@ -413,24 +413,26 @@ fun MultiContactPickerDialog(
                 ) {
                     TextButton(onClick = {
                         val available = filteredContacts.filter { contact ->
-                            existingRecipients.none { normalizePhone(it.phoneNumber) == normalizePhone(contact.phoneNumber) }
+                            existingRecipients.none { normalizePhone(it.phoneNumber, RegionSettings.effectiveRegion) == normalizePhone(contact.phoneNumber, RegionSettings.effectiveRegion) }
                         }
-                        if (selectedContacts.size == available.size && available.isNotEmpty()) {
-                            selectedContacts.clear()
+                        // Only touch the contacts on screen: ones ticked under another search stay ticked.
+                        if (available.isNotEmpty() && selectedContacts.containsAll(available)) {
+                            selectedContacts.removeAll(available)
                         } else {
-                            selectedContacts.clear()
-                            selectedContacts.addAll(available)
+                            selectedContacts.addAll(available.filter { it !in selectedContacts })
                         }
                     }) {
-                        val availableCount = filteredContacts.count { contact -> existingRecipients.none { normalizePhone(it.phoneNumber) == normalizePhone(contact.phoneNumber) } }
-                        Text(if (selectedContacts.size == availableCount && availableCount > 0) "Deselect All" else "Select All")
+                        val available = filteredContacts.filter { contact ->
+                            existingRecipients.none { normalizePhone(it.phoneNumber, RegionSettings.effectiveRegion) == normalizePhone(contact.phoneNumber, RegionSettings.effectiveRegion) }
+                        }
+                        Text(if (available.isNotEmpty() && selectedContacts.containsAll(available)) "Deselect All" else "Select All")
                     }
                     Text("${selectedContacts.size} selected", style = MaterialTheme.typography.bodyMedium)
                 }
                 
                 LazyColumn(modifier = Modifier.weight(1f)) {
                     items(filteredContacts, key = { it.phoneNumber }) { contact ->
-                        val isAlreadyAdded = existingRecipients.any { normalizePhone(it.phoneNumber) == normalizePhone(contact.phoneNumber) }
+                        val isAlreadyAdded = existingRecipients.any { normalizePhone(it.phoneNumber, RegionSettings.effectiveRegion) == normalizePhone(contact.phoneNumber, RegionSettings.effectiveRegion) }
                         val isSelected = selectedContacts.contains(contact)
                         
                         Row(

@@ -20,12 +20,12 @@ class Converters {
     fun toRecipientList(value: String?): List<Recipient> {
         if (value == null) return emptyList()
         return try {
-            gson.fromJson(value, recipientListType)
+            gson.fromJson<List<Recipient>?>(value, recipientListType) ?: emptyList()
         } catch (e: JsonSyntaxException) {
-            Log.e("Converters", "Corrupted JSON: $value", e)
+            Log.e("Converters", "Corrupted JSON (${value.length} chars)", e)
             emptyList()
         } catch (e: Exception) {
-            Log.e("Converters", "Corrupted JSON: $value", e)
+            Log.e("Converters", "Corrupted JSON (${value.length} chars)", e)
             emptyList()
         }
     }
@@ -39,12 +39,12 @@ class Converters {
     fun toGroupList(value: String?): List<Group> {
         if (value == null) return emptyList()
         return try {
-            gson.fromJson(value, groupListType)
+            gson.fromJson<List<Group>?>(value, groupListType) ?: emptyList()
         } catch (e: JsonSyntaxException) {
-            Log.e("Converters", "Corrupted JSON: $value", e)
+            Log.e("Converters", "Corrupted JSON (${value.length} chars)", e)
             emptyList()
         } catch (e: Exception) {
-            Log.e("Converters", "Corrupted JSON: $value", e)
+            Log.e("Converters", "Corrupted JSON (${value.length} chars)", e)
             emptyList()
         }
     }
