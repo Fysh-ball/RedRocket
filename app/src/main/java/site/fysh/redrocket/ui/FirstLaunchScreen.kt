@@ -1,25 +1,21 @@
 package site.fysh.redrocket.ui
 
 import android.Manifest
-import android.content.Intent
 import android.content.pm.PackageManager
-import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
-import android.provider.Settings
-import android.util.Log
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.activity.compose.BackHandler
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material3.*
@@ -27,44 +23,36 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
-import site.fysh.redrocket.utils.PermissionUtils
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
+import site.fysh.redrocket.ui.theme.SafeGreen
+import site.fysh.redrocket.util.ReadinessFix
+import site.fysh.redrocket.utils.PermissionUtils
+
+private const val PAGES = 3
 
 @Composable
 fun FirstLaunchScreen(viewModel: MainViewModel) {
-    val pagerState = rememberPagerState(pageCount = { 3 })
+    val pagerState = rememberPagerState(pageCount = { PAGES })
     val scope = rememberCoroutineScope()
-    // On pages after the welcome screen, back navigates to the previous page so the
-    // user is never trapped. On page 0 (welcome), back is unhandled so the system
-    // default applies and the user can exit the app to the launcher.
+    // Back goes to the previous page. On the first page the system default applies, so it leaves the app.
     BackHandler(enabled = pagerState.currentPage > 0) {
         scope.launch { pagerState.animateScrollToPage(pagerState.currentPage - 1) }
     }
 
     Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-        Box(modifier = Modifier.fillMaxSize()) {
-            HorizontalPager(
-                state = pagerState,
-                modifier = Modifier.fillMaxSize(),
-                userScrollEnabled = false   // manual navigation only
-            ) { page ->
+        Column(modifier = Modifier.fillMaxSize().safeDrawingPadding()) {
+            HorizontalPager(state = pagerState, modifier = Modifier.weight(1f), userScrollEnabled = false) { page ->
                 when (page) {
-                    0 -> WelcomePage(
-                        onNext = { scope.launch { pagerState.animateScrollToPage(1) } }
-                    )
-                    1 -> PermissionsPage(
-                        onComplete = { scope.launch { pagerState.animateScrollToPage(2) } }
-                    )
+                    0 -> WelcomePage(onNext = { scope.launch { pagerState.animateScrollToPage(1) } })
+                    1 -> PermissionsPage(onComplete = { scope.launch { pagerState.animateScrollToPage(2) } })
                     2 -> ReadyPage(
                         onLaunch = { viewModel.completeFirstLaunch() },
                         onStartTutorial = {
@@ -74,428 +62,203 @@ fun FirstLaunchScreen(viewModel: MainViewModel) {
                     )
                 }
             }
-
-            // Page indicator dots
             Row(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = 32.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
+                modifier = Modifier.align(Alignment.CenterHorizontally).padding(bottom = 20.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                repeat(3) { index ->
+                repeat(PAGES) { index ->
                     val isActive = pagerState.currentPage == index
-                    Box(
-                        modifier = Modifier
-                            .size(if (isActive) 10.dp else 7.dp)
-                            .clip(CircleShape)
-                            .background(
-                                if (isActive) MaterialTheme.colorScheme.primary
-                                else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.3f)
-                            )
+                    val width by animateDpAsState(if (isActive) 24.dp else 8.dp, label = "dotWidth")
+                    val color by animateColorAsState(
+                        if (isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.3f),
+                        label = "dotColor"
                     )
+                    Box(Modifier.size(width, 8.dp).clip(CircleShape).background(color))
                 }
             }
         }
     }
 }
 
-// Page 1: Welcome
+/** Content that scrolls when it has to, above buttons that always stay in view. */
+@Composable
+private fun OnboardingPage(
+    centered: Boolean,
+    buttons: @Composable ColumnScope.() -> Unit,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Column(Modifier.fillMaxSize().padding(horizontal = 24.dp)) {
+        Column(
+            modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = if (centered) Arrangement.spacedBy(16.dp, Alignment.CenterVertically) else Arrangement.spacedBy(12.dp),
+            content = content
+        )
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            content = buttons
+        )
+    }
+}
+
+@Composable
+private fun Headline(title: String, text: String) {
+    Text(title, style = MaterialTheme.typography.headlineMedium, textAlign = TextAlign.Center, modifier = Modifier.semantics { heading() })
+    Text(text, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+}
+
+@Composable
+private fun MainButton(label: String, enabled: Boolean = true, onClick: () -> Unit) {
+    Button(
+        onClick = onClick,
+        enabled = enabled,
+        shape = MaterialTheme.shapes.large,
+        modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)
+    ) { Text(label, style = MaterialTheme.typography.titleMedium) }
+}
+
 @Composable
 fun WelcomePage(onNext: () -> Unit) {
-    var showDialog by remember { mutableStateOf<String?>(null) }
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = 32.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Spacer(Modifier.height(48.dp))
-
-        RedRocketLogo(modifier = Modifier.wrapContentWidth())
-
-        Spacer(Modifier.height(28.dp))
-
-        Text(
-            "Welcome to Red Rocket",
-            style = MaterialTheme.typography.headlineMedium,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onBackground,
-            textAlign = TextAlign.Center
-        )
-
-        Spacer(Modifier.height(12.dp))
-
-        Text(
-            "Automatically send emergency messages to your contacts when an alert is detected.",
-            style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-            lineHeight = 24.sp
-        )
-
-        Spacer(Modifier.height(28.dp))
-
-        val pillShape = RoundedCornerShape(50)
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            listOf("About", "FAQ", "Disclaimer").forEach { label ->
-                OutlinedButton(
-                    onClick = { showDialog = label },
-                    modifier = Modifier.weight(1f),
-                    shape = pillShape,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                    colors = ButtonDefaults.outlinedButtonColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant
-                    ),
-                    contentPadding = PaddingValues(vertical = 10.dp)
-                ) {
-                    Text(label, fontSize = 13.sp)
-                }
+    var openInfo by remember { mutableStateOf<String?>(null) }
+    OnboardingPage(
+        centered = true,
+        buttons = {
+            Row {
+                INFO.keys.forEach { title -> TextButton(onClick = { openInfo = title }) { Text(title) } }
             }
+            MainButton("Next", onClick = onNext)
         }
+    ) {
+        RedRocketLogo()
+        Headline("Red Rocket", "Texts your people when an emergency alert arrives.")
+    }
+    openInfo?.let { title ->
+        AlertDialog(
+            onDismissRequest = { openInfo = null },
+            title = { Text(title) },
+            text = {
+                Text(
+                    INFO.getValue(title),
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.verticalScroll(rememberScrollState())
+                )
+            },
+            confirmButton = { TextButton(onClick = { openInfo = null }) { Text("Close") } }
+        )
+    }
+}
 
-        Spacer(Modifier.height(48.dp))
-
-        Button(
-            onClick = onNext,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(52.dp),
-            shape = RoundedCornerShape(14.dp)
-        ) {
-            Text("Next →", fontWeight = FontWeight.Bold, fontSize = 16.sp)
-        }
-
-        Spacer(Modifier.height(12.dp))
+@Composable
+fun PermissionsPage(onComplete: () -> Unit) {
+    val context = LocalContext.current
+    var refresh by remember { mutableIntStateOf(0) }
+    // Read again whenever a prompt or a settings page closes, so nothing has to poll
+    val focused = LocalWindowInfo.current.isWindowFocused
+    fun granted(vararg permissions: String) =
+        permissions.all { ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED }
+    val alerts = remember(focused, refresh) { PermissionUtils.isNotificationServiceEnabled(context) }
+    val sms = remember(focused, refresh) { granted(Manifest.permission.SEND_SMS, Manifest.permission.RECEIVE_SMS) }
+    val contacts = remember(focused, refresh) { granted(Manifest.permission.READ_CONTACTS) }
+    val notifications = remember(focused, refresh) {
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || granted(Manifest.permission.POST_NOTIFICATIONS)
+    }
+    val battery = remember(focused, refresh) {
+        context.getSystemService(PowerManager::class.java)?.isIgnoringBatteryOptimizations(context.packageName) == true
     }
 
-    showDialog?.let { title ->
-        val dialogText = when (title) {
-            "About" -> """## Red Rocket: Automated Emergency Response
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { results ->
+        refresh++
+        // After two refusals Android stops asking, and the button would appear to do nothing
+        val activity = context.findActivity()
+        val blocked = results.any { (permission, ok) ->
+            !ok && activity != null && !ActivityCompat.shouldShowRequestPermissionRationale(activity, permission)
+        }
+        if (blocked) context.openAppInfo()
+    }
 
-Red Rocket is an automated emergency response app designed to help you keep your family and loved ones safe during critical situations.
+    val canProceed = sms && alerts
+    OnboardingPage(
+        centered = false,
+        buttons = {
+            if (!canProceed) {
+                Text(
+                    "Allow the first two to continue",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            MainButton("Next", enabled = canProceed, onClick = onComplete)
+        }
+    ) {
+        Headline("Allow access", "So texts can go out without you.")
+        Spacer(Modifier.height(4.dp))
+        PermissionCard("Read alerts", "Needed", alerts) { context.openFix(ReadinessFix.ALERT_ACCESS) }
+        PermissionCard("Send and receive texts", "Needed", sms) {
+            launcher.launch(arrayOf(Manifest.permission.SEND_SMS, Manifest.permission.RECEIVE_SMS))
+        }
+        PermissionCard("Run in the background", "Helps texts go out while the phone sleeps", battery) {
+            context.openFix(ReadinessFix.BATTERY)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            PermissionCard("Show notifications", "See what was sent", notifications) {
+                launcher.launch(arrayOf(Manifest.permission.POST_NOTIFICATIONS))
+            }
+        }
+        PermissionCard("Contacts", "Pick people from your list", contacts) {
+            launcher.launch(arrayOf(Manifest.permission.READ_CONTACTS))
+        }
+    }
+}
 
-Red Rocket monitors emergency broadcast alerts and matches them to your custom trigger words. When a match is detected, it instantly sends your pre-written message to the contacts you choose, so you can act without hesitation when every second counts."""
+@Composable
+private fun PermissionCard(title: String, reason: String, isGranted: Boolean, onAllow: () -> Unit) {
+    Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp).heightIn(min = 48.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.titleMedium)
+                Text(reason, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (isGranted) Icon(Icons.Default.CheckCircle, contentDescription = "Allowed", tint = SafeGreen, modifier = Modifier.size(28.dp))
+            else Button(onClick = onAllow, shape = MaterialTheme.shapes.medium, modifier = Modifier.heightIn(min = 48.dp)) { Text("Allow") }
+        }
+    }
+}
 
-            "FAQ" -> """Q: Are you gonna steal my data?
-A: All data is stored locally. I do not want your data.
+@Composable
+fun ReadyPage(onLaunch: () -> Unit, onStartTutorial: () -> Unit = {}) {
+    OnboardingPage(
+        centered = true,
+        buttons = {
+            MainButton("Show me how", onClick = onStartTutorial)
+            TextButton(onClick = onLaunch, modifier = Modifier.heightIn(min = 48.dp)) { Text("Skip") }
+        }
+    ) {
+        RedRocketLogo()
+        Headline("Now make your plan", "Pick alert words, people and a message.")
+    }
+}
 
-Q: Will my messages be automatically sent?
-A: When a filter matches an alert, the app will first assess if it's a false alarm and if not, it'll send the message.
+private val INFO = linkedMapOf(
+    "About" to "Red Rocket watches for emergency alerts. When one matches your words, it texts the people you chose.",
+    "FAQ" to """Do you take my data?
+No. Your plans and contacts stay on your phone.
 
-Q: What's Global Keyword Detection?
-A: While it's not needed or recommended, you can enable the app to listen to every other notification for keywords.
+Do texts send by themselves?
+Yes, when an alert matches your words and doesn't look like a test or false alarm.
 
-Q: Will this work when My phone is off?
-A: It should work even when your phone's locked, but to be safe check the app dashboard to see if it's listening for responses."""
-
-            "Disclaimer" -> """IMPORTANT: PLEASE READ
+Does it work when the phone is locked?
+Yes. When the phone is off, nothing is sent.""",
+    "Disclaimer" to """IMPORTANT: PLEASE READ
 
 Red Rocket is designed for legitimate emergency communications only. You, the user, take sole responsibility for all messages sent through this app. By using Red Rocket you agree to use the app only for lawful purposes and that you'll only send messages to people that have given you explicit consent in receiving emergency notifications from you.
 
 Misuse through harassment, spam messaging, or other violations is strictly prohibited and may violate applicable laws.
 
 The developers of Red Rocket accept no liability for any misuse of this application or for any failed message deliveries during an actual emergency."""
-
-            else -> "No information available."
-        }
-
-        AlertDialog(
-            onDismissRequest = { showDialog = null },
-            title = { Text(title, fontWeight = FontWeight.Bold) },
-            text = {
-                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                    Text(dialogText, fontSize = 14.sp, lineHeight = 20.sp)
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showDialog = null }) { Text("Close") }
-            }
-        )
-    }
-}
-
-// Page 2: Permissions
-@Composable
-fun PermissionsPage(onComplete: () -> Unit) {
-    val context = LocalContext.current
-
-    var smsGranted by remember {
-        mutableStateOf(
-            ContextCompat.checkSelfPermission(context, Manifest.permission.SEND_SMS) == PackageManager.PERMISSION_GRANTED &&
-            ContextCompat.checkSelfPermission(context, Manifest.permission.RECEIVE_SMS) == PackageManager.PERMISSION_GRANTED
-        )
-    }
-    var contactsGranted by remember {
-        mutableStateOf(ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED)
-    }
-    var notificationsGranted by remember {
-        mutableStateOf(
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)
-                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
-            else true
-        )
-    }
-    var notificationAccessGranted by remember {
-        mutableStateOf(PermissionUtils.isNotificationServiceEnabled(context))
-    }
-    val powerManager = remember { context.getSystemService(PowerManager::class.java) }
-    var batteryOptDisabled by remember {
-        mutableStateOf(powerManager?.isIgnoringBatteryOptimizations(context.packageName) == true)
-    }
-    val smsLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { results ->
-        smsGranted = results[Manifest.permission.SEND_SMS] == true &&
-                     results[Manifest.permission.RECEIVE_SMS] == true
-    }
-    val contactsLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        contactsGranted = granted
-    }
-    val postNotificationsLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        notificationsGranted = granted
-    }
-
-    // Poll notification access while this page is visible (user may return from Settings).
-    // Synchronous system setting reads are dispatched off Main to avoid frame drops.
-    LaunchedEffect(Unit) {
-        while (true) {
-            val (notif, battery) = withContext(Dispatchers.IO) {
-                PermissionUtils.isNotificationServiceEnabled(context) to
-                    (powerManager?.isIgnoringBatteryOptimizations(context.packageName) == true)
-            }
-            notificationAccessGranted = notif
-            batteryOptDisabled = battery
-            delay(1000)
-        }
-    }
-
-    val canProceed = smsGranted && notificationAccessGranted
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = 24.dp)
-            .verticalScroll(rememberScrollState()),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Spacer(Modifier.height(56.dp))
-
-        Text(
-            "Set Up Permissions",
-            style = MaterialTheme.typography.headlineSmall,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onBackground
-        )
-
-        Spacer(Modifier.height(8.dp))
-
-        Text(
-            "Grant the permissions below. SMS and Notification Access are required.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center
-        )
-
-        Spacer(Modifier.height(28.dp))
-
-        PermissionCard(
-            title = "Notification Access",
-            description = "Required. Lets the app detect emergency alerts from other apps and carrier broadcasts.",
-            isGranted = notificationAccessGranted,
-            accentGranted = MaterialTheme.colorScheme.primary,
-            onGrant = { context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
-        )
-
-        PermissionCard(
-            title = "SMS (Send & Receive)",
-            description = "Required. Lets the app send emergency messages and receive 1/2/3 replies from contacts.",
-            isGranted = smsGranted,
-            accentGranted = MaterialTheme.colorScheme.primary,
-            onGrant = { smsLauncher.launch(arrayOf(Manifest.permission.SEND_SMS, Manifest.permission.RECEIVE_SMS)) }
-        )
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            PermissionCard(
-                title = "Post Notifications",
-                description = "Lets the app show its own status and progress alerts.",
-                isGranted = notificationsGranted,
-                accentGranted = MaterialTheme.colorScheme.primary,
-                onGrant = { postNotificationsLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) }
-            )
-        }
-
-        PermissionCard(
-            title = "Contacts",
-            description = "Lets you pick recipients from your contact list.",
-            isGranted = contactsGranted,
-            accentGranted = MaterialTheme.colorScheme.primary,
-            onGrant = { contactsLauncher.launch(Manifest.permission.READ_CONTACTS) }
-        )
-
-        PermissionCard(
-            title = "Battery Optimization",
-            description = "Disable battery optimization so Red Rocket can send alerts even when the phone is idle.",
-            isGranted = batteryOptDisabled,
-            accentGranted = MaterialTheme.colorScheme.primary,
-            onGrant = {
-                try {
-                    val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
-                    intent.data = Uri.parse("package:${context.packageName}")
-                    context.startActivity(intent)
-                } catch (e: Exception) {
-                    Log.e("BatteryOpt", "Failed to open battery optimization settings", e)
-                    context.startActivity(Intent(Settings.ACTION_BATTERY_SAVER_SETTINGS))
-                }
-            }
-        )
-
-        Spacer(Modifier.height(28.dp))
-
-        Button(
-            onClick = onComplete,
-            enabled = canProceed,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(52.dp),
-            shape = RoundedCornerShape(14.dp)
-        ) {
-            Text("Next →", fontWeight = FontWeight.Bold, fontSize = 16.sp)
-        }
-
-        if (!canProceed) {
-            Spacer(Modifier.height(8.dp))
-            Text(
-                "SMS and Notification Access are required to continue.",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.error,
-                textAlign = TextAlign.Center
-            )
-        }
-
-        Spacer(Modifier.height(48.dp))
-    }
-}
-
-@Composable
-private fun PermissionCard(
-    title: String,
-    description: String,
-    isGranted: Boolean,
-    accentGranted: Color,
-    onGrant: () -> Unit
-) {
-    val accentColor = if (isGranted) accentGranted else MaterialTheme.colorScheme.error
-
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 6.dp),
-        shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-    ) {
-        Row(modifier = Modifier.height(IntrinsicSize.Min)) {
-            // Left accent border
-            Box(
-                modifier = Modifier
-                    .width(4.dp)
-                    .fillMaxHeight()
-                    .background(accentColor)
-            )
-            Row(
-                modifier = Modifier
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(title, fontWeight = FontWeight.Bold, fontSize = 15.sp, color = MaterialTheme.colorScheme.onSurface)
-                    Spacer(Modifier.height(2.dp))
-                    Text(description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    if (!isGranted) {
-                        Spacer(Modifier.height(8.dp))
-                        Button(
-                            onClick = { onGrant() },
-                            shape = RoundedCornerShape(8.dp),
-                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp)
-                        ) {
-                            Text("Grant Access", fontSize = 13.sp)
-                        }
-                    }
-                }
-                Spacer(Modifier.width(12.dp))
-                if (isGranted) {
-                    Icon(
-                        imageVector = Icons.Default.CheckCircle,
-                        contentDescription = "Granted",
-                        tint = accentGranted,
-                        modifier = Modifier.size(28.dp)
-                    )
-                }
-            }
-        }
-    }
-}
-
-// Page 3: Ready
-@Composable
-fun ReadyPage(onLaunch: () -> Unit, onStartTutorial: () -> Unit = {}) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = 32.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
-    ) {
-        Spacer(Modifier.height(48.dp))
-
-        RedRocketLogo(modifier = Modifier.fillMaxWidth())
-
-        Spacer(Modifier.height(40.dp))
-
-        Text(
-            "You're all set!",
-            style = MaterialTheme.typography.headlineMedium,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onBackground,
-            textAlign = TextAlign.Center
-        )
-
-        Spacer(Modifier.height(12.dp))
-
-        Text(
-            "Red Rocket is ready to protect you.",
-            style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center
-        )
-
-        Spacer(Modifier.weight(1f))
-
-        Button(
-            onClick = onStartTutorial,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(56.dp),
-            shape = RoundedCornerShape(16.dp)
-        ) {
-            Text("Start Tutorial (Recommended)", fontWeight = FontWeight.Bold, fontSize = 18.sp)
-        }
-
-        Spacer(Modifier.height(12.dp))
-
-        OutlinedButton(
-            onClick = onLaunch,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(52.dp),
-            shape = RoundedCornerShape(14.dp)
-        ) {
-            Text("Skip Tutorial", fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
-        }
-
-        Spacer(Modifier.height(80.dp))
-    }
-}
+)

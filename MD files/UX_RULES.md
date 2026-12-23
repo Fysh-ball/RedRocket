@@ -9,6 +9,13 @@ Defines strict UX rules to maintain clarity and consistency across every screen.
 
 If a user hesitates, the UI is wrong.
 
+### Few words
+People read this app in an emergency.
+- One short sentence per idea. If a label says it, don't explain it again.
+- Buttons say what happens: "Turn on access", not "OK".
+- Sentence case. No ALL CAPS, arrows or emoji in labels.
+- Never promise what the app can't know ("You're protected", "All set").
+
 ---
 
 ## BUTTONS
@@ -48,37 +55,27 @@ Exception: single-line number-only fields (phone number input in RecipientsInput
 ## TABS
 
 Tab bar (BrowserTabBar):
-- Two tabs: "Alert System" and "Dashboard"
-- Tab weights animated via `animateFloatAsState`: selected = 1.4f, unselected = 0.8f
-- Selected tab background: `primary.copy(alpha = 0.15f)`
-- Unselected tab background: `Color.Transparent`
-- Text: Bold + 14sp when selected, Normal + 13sp when unselected
-- Text color: `primary` when selected, `onSurfaceVariant.copy(0.7f)` when unselected
-- NO flash - transitions are smooth via the weight animation
-- Unread dot (red, 8dp circle) appears on Dashboard tab when new responses exist
+- Two tabs: "Alert System" and "Dashboard", then the settings button
+- Tab weights and colors are animated; the selected tab has a `primary` tint
+- At large text sizes a label wraps to two lines instead of being cut off
+- NO flash
+- Unread dot (red, 8dp circle) appears on the Dashboard tab when new responses exist
 
 ---
 
 ## DASHBOARD LAYOUT
 
 ### When inactive (no responses, not listening)
-Show "On Standby" card:
-- Surface with RoundedCornerShape(16dp), surfaceVariant.copy(0.5f) background
-- Pulsing green dot (20dp, animates 0.4f→0.9f alpha at 1200ms)
-- "On Standby" text: 22sp, bold
-- "{n} contact(s) ready" subtitle: 14sp, semibold
-- "Monitoring for emergency alerts" caption: 12sp, 60% opacity
+Say whether alerts are being watched, using the real detection state. Never claim to be monitoring while alert access is off.
 
 ### When listening
-Show at top of LazyColumn:
-- Listening timer Surface card: "Listening for responses" + elapsed time (HH:MM:SS)
-- Stop button: red TextButton, right-aligned
+Show the time left and a way to stop.
 
 ### When responses received
-Show:
-- Stat cards row: Safe (green), Updates (blue), Urgent (red, pulsing)
+- Counts: Urgent, Want updates, Safe. Urgent comes first.
 - Progress bar: responded / total
-- Recipient list with per-contact status and timestamp
+- One row per contact: name, status, time and a Call button. Urgent rows are highlighted and on top.
+- Clearing replies, logs or history asks first
 
 ---
 
@@ -93,16 +90,16 @@ Rules:
 - Must NEVER disappear - always present in layout tree
 - `AnimatedVisibility` with `fadeIn()/fadeOut()` only inside LazyColumn items
 - No `expandVertically` inside LazyColumn (causes scroll jump)
-- Clear button for Logs only visible when expanded AND logs non-empty
-- Show button displays count: "Show (5)"
+- Clear button for Logs only visible when expanded AND logs non-empty; it asks first
+- The header shows the count
 
 ---
 
 ## SCENARIO DROPDOWN
 
-- Tapping opens group picker Dialog
-- Long-press enters multi-select delete mode
-- Long-press on header → rename in-place
+- Tapping opens the scenario picker (NamedListPicker, shared with groups)
+- The pencil renames in a bottom sheet
+- "Delete" in the picker starts multi-select
 - Drag handle visible - reorder by drag
 - Favorite scenarios show star icon, cannot be deleted
 - New scenario auto-selected when added
@@ -111,25 +108,21 @@ Rules:
 
 ## GROUPS SECTION
 
-- Group selector: 48dp Surface, tap to open group picker Dialog
-- Group picker matches Scenario dropdown behavior exactly (drag, long-press, favorite)
-- Selected group content shows: Recipients label, RecipientsInput, Message label, MessageInput
-- Long-press group in picker → rename
+- Same picker as scenarios: tap to choose, pencil to rename
+- Below it: the people in the group, then their message
 
 ---
 
 ## ALERT SYSTEM LAYOUT ORDER
 
-1. "Alert System" title + readiness chip on the right (always visible, never cut off; opens the readiness check)
-2. Scenario dropdown
-3. Debug banner (non-production, debug enabled only)
-4. Abuse warning banner (when force send points ≥ 25)
-5. Notification permission warning (when access not granted)
-6. Trigger section card (keywords + add button)
-7. Groups section card (group selector + recipients + message)
-8. Scenario locked banner + Reset button (when locked)
-9. Cooldown indicator (60s cooldown between sends)
-10. Swipe to Force Send (or cooldown progress indicator)
+The page reads as one sentence: "When an alert mentions", "Unless it also says", "Text these people", "With this message".
+
+1. Status line: ready, or what to fix with one button that fixes it. Opens the readiness check.
+2. Scenario picker
+3. Notices (debug mode, lock, abuse warning)
+4. Alert words, phrases to ignore, region
+5. Group: people and message
+6. Send slider, pinned above the tabs. On short screens or at large text it sits at the end of the page instead.
 
 ---
 
@@ -145,35 +138,40 @@ Rules:
 
 ## SETTINGS DIALOG
 
-Sections in order:
-1. "Settings" title
-2. APPEARANCE header → Theme dropdown (52dp height)
-3. DETECTION header → Wide Spread toggle + Reply Listen Hours field
-4. USER MANUAL header → Expandable accordion cards + Replay Tutorial button
-5. DEBUG header (non-production only) → Debug toggle + tools
-6. Done button (right-aligned)
+Sections in order: Appearance, Alerts, After sending, Test, Backup, Debug (non-production only, after 7 taps on the version), Help, version, Done.
+
+A setting that sends data off the phone or texts real people says so in its own line.
 
 ---
 
 ## STATUS POPUP
 
 Shown during active send or countdown:
-- Displayed at bottom of screen
-- Shows: send state (MULTI_THREADED / SEQUENTIAL / LAZARUS), progress, elapsed time
-- Keep Trying toggle visible during Lazarus
-- Cancel button changes to "Stop" when in non-countdown state
-- Completion stats shown on success
+- Says in plain words what is happening: "Sending in 4", "Trying again", "3 sent, 1 failed"
+- Progress and elapsed time
+- "Keep trying" toggle and "Hide" while retrying
+- "Cancel" during the countdown, "Stop" once texts are going out
+- Closes only when no text is still in flight
 
 ---
 
 ## SWIPE TO FORCE SEND
 
-- Height: 80dp, RoundedCornerShape(40dp)
-- Thumb: 68dp circle, slides on drag
+- Fully rounded track with a rocket thumb that leaves a trail
+- Always slides left to right, also in right-to-left languages
+- Works with TalkBack as a normal action
 - Trigger: drag ≥ 85% of track width
 - Haptic feedback on confirm
 - Spring animation returns thumb to start position
 - Disabled appearance when scenario locked or in cooldown
+
+---
+
+## ONBOARDING AND TUTORIAL
+
+- Three pages: welcome, access, next step. Buttons stay in view while the page scrolls.
+- If Android no longer asks for a permission, "Allow" opens the app's settings
+- Each tutorial step scrolls to what it highlights; the card never hides its own buttons
 
 ---
 

@@ -45,7 +45,7 @@ class EmergencyWidget : AppWidgetProvider() {
             val isSending = EmergencySendingService.isRunning
 
             val statusText = when {
-                isSending -> "Sending messages..."
+                isSending -> "Sending texts"
                 isListening -> "Listening for replies"
                 else -> "Monitoring for alerts"
             }

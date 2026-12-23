@@ -4,31 +4,46 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.RocketLaunch
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.scale
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 
+private val TrackHeight = 64.dp
+
+/**
+ * The launch control: drag the rocket across to send.
+ * A screen reader activates it with a double tap, because it cannot drag; the countdown that follows can be cancelled.
+ */
 @Composable
 fun SwipeToConfirm(
     text: String,
@@ -36,116 +51,97 @@ fun SwipeToConfirm(
     modifier: Modifier = Modifier,
     enabled: Boolean = true
 ) {
-    val thumbSizeDp = 68.dp
-    var trackWidthPx by remember { mutableStateOf(0f) }
-    val thumbSizePx = with(androidx.compose.ui.platform.LocalDensity.current) { thumbSizeDp.toPx() }
-    val maxOffset = (trackWidthPx - thumbSizePx).coerceAtLeast(0f)
-
-    val offsetX = remember { Animatable(0f) }
-    var isDragging by remember { mutableStateOf(false) }
-    val thumbScale by animateFloatAsState(
-        targetValue = if (isDragging) 1.1f else 1.0f,
-        label = "thumbScale"
-    )
+    val scheme = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    val confirm by rememberUpdatedState(onConfirm)
 
-    val progress = if (maxOffset > 0f) (offsetX.value / maxOffset).coerceIn(0f, 1f) else 0f
+    var trackWidthPx by remember { mutableIntStateOf(0) }
+    val thumbPx = with(density) { TrackHeight.toPx() }
+    val maxOffset by rememberUpdatedState((trackWidthPx - thumbPx).coerceAtLeast(0f))
+    val offsetX = remember { Animatable(0f) }
+    var isDragging by remember { mutableStateOf(false) }
+    val thumbScale by animateFloatAsState(if (isDragging) 1.06f else 1f, label = "thumbScale")
 
-    val containerColor = if (enabled)
-        MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.6f)
-    else
-        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+    fun settle(launchAllowed: Boolean) {
+        isDragging = false
+        scope.launch {
+            if (launchAllowed && maxOffset > 0f && offsetX.value >= maxOffset * 0.85f) {
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                confirm()
+            }
+            offsetX.animateTo(0f, spring(stiffness = 300f, dampingRatio = 0.75f))
+        }
+    }
 
-    val thumbColor = if (enabled) MaterialTheme.colorScheme.error
-    else MaterialTheme.colorScheme.outline
+    // Always left to right, so the drag and the drawing agree on phones set to a right-to-left language
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+        Box(
+            modifier = modifier
+                .height(TrackHeight)
+                .onSizeChanged { trackWidthPx = it.width }
+                .clip(CircleShape)
+                .background(if (enabled) scheme.errorContainer.copy(alpha = 0.6f) else scheme.surfaceVariant.copy(alpha = 0.5f))
+                .clearAndSetSemantics {
+                    contentDescription = text
+                    role = Role.Button
+                    if (enabled) onClick(label = "send") { confirm(); true } else disabled()
+                },
+            contentAlignment = Alignment.CenterStart
+        ) {
+            if (enabled) {
+                Box(
+                    Modifier
+                        .fillMaxHeight()
+                        .width(with(density) { (offsetX.value + thumbPx).toDp() })
+                        .graphicsLayer { alpha = if (maxOffset > 0f) (offsetX.value / maxOffset * 4f).coerceIn(0f, 1f) else 0f }
+                        .clip(CircleShape)
+                        .background(Brush.horizontalGradient(listOf(scheme.error.copy(alpha = 0f), scheme.error)))
+                )
+            }
 
-    val textColor = if (enabled) MaterialTheme.colorScheme.onErrorContainer
-    else MaterialTheme.colorScheme.onSurfaceVariant
+            Text(
+                text = text,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = TrackHeight + 4.dp, end = 20.dp)
+                    .graphicsLayer { alpha = if (maxOffset > 0f) (1f - offsetX.value / maxOffset * 1.6f).coerceIn(0f, 1f) else 1f },
+                textAlign = TextAlign.Center,
+                maxLines = 2,
+                style = MaterialTheme.typography.titleMedium,
+                color = if (enabled) scheme.onErrorContainer else scheme.onSurfaceVariant
+            )
 
-    Box(
-        modifier = modifier
-            .height(80.dp)
-            .onGloballyPositioned { trackWidthPx = it.size.width.toFloat() }
-            .clip(RoundedCornerShape(40.dp))
-            .background(containerColor),
-        contentAlignment = Alignment.CenterStart
-    ) {
-        if (enabled && progress > 0f) {
             Box(
                 modifier = Modifier
-                    .fillMaxHeight()
-                    .fillMaxWidth(progress)
-                    .background(MaterialTheme.colorScheme.error.copy(alpha = 0.2f * progress))
-            )
-        }
-
-        Text(
-            text = text,
-            modifier = Modifier.fillMaxWidth(),
-            textAlign = TextAlign.Center,
-            style = MaterialTheme.typography.titleMedium,
-            color = textColor.copy(alpha = (1f - progress * 0.5f).coerceIn(0.4f, 1f)),
-            fontWeight = FontWeight.Bold
-        )
-
-        Box(
-            modifier = Modifier
-                .offset { IntOffset(offsetX.value.roundToInt(), 0) }
-                .size(thumbSizeDp)
-                .scale(thumbScale)
-                .padding(6.dp)
-                .clip(CircleShape)
-                .background(thumbColor)
-                .pointerInput(enabled) {
-                    if (!enabled) return@pointerInput
-                    detectDragGestures(
-                        onDragStart = { isDragging = true },
-                        onDragEnd = {
-                            isDragging = false
-                            scope.launch {
-                                val confirmed = maxOffset > 0f && offsetX.value >= maxOffset * 0.85f
-                                if (confirmed) {
-                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    onConfirm()
-                                }
-                                offsetX.animateTo(
-                                    0f,
-                                    animationSpec = spring(stiffness = 300f, dampingRatio = 0.6f)
-                                )
+                    .offset { IntOffset(offsetX.value.roundToInt(), 0) }
+                    .size(TrackHeight)
+                    .pointerInput(enabled) {
+                        if (!enabled) return@pointerInput
+                        detectHorizontalDragGestures(
+                            onDragStart = { isDragging = true },
+                            onDragEnd = { settle(launchAllowed = true) },
+                            onDragCancel = { settle(launchAllowed = false) },
+                            onHorizontalDrag = { change, amount ->
+                                change.consume()
+                                scope.launch { offsetX.snapTo((offsetX.value + amount).coerceIn(0f, maxOffset)) }
                             }
-                        },
-                        onDragCancel = {
-                            isDragging = false
-                            scope.launch {
-                                offsetX.animateTo(
-                                    0f,
-                                    animationSpec = spring(stiffness = 300f, dampingRatio = 0.6f)
-                                )
-                            }
-                        },
-                        onDrag = { change, dragAmount ->
-                            change.consume()
-                            scope.launch {
-                                // If maxOffset is not yet measured (very first frame),
-                                // clamp to 0 so the thumb cannot escape the track.
-                                val upperBound = if (maxOffset > 0f) maxOffset else 0f
-                                val newValue = (offsetX.value + dragAmount.x)
-                                    .coerceIn(0f, upperBound)
-                                offsetX.snapTo(newValue)
-                            }
-                        }
-                    )
-                },
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = if (enabled) Icons.AutoMirrored.Filled.ArrowForward else Icons.Default.Lock,
-                contentDescription = null,
-                modifier = Modifier.size(32.dp),
-                tint = if (enabled) MaterialTheme.colorScheme.onError
-                       else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
-            )
+                        )
+                    }
+                    .padding(5.dp)
+                    .scale(thumbScale)
+                    .clip(CircleShape)
+                    .background(if (enabled) scheme.error else scheme.outline),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = if (enabled) Icons.Default.RocketLaunch else Icons.Default.Lock,
+                    contentDescription = null,
+                    modifier = Modifier.size(28.dp).rotate(if (enabled) 45f else 0f),
+                    tint = if (enabled) scheme.onError else scheme.onSurfaceVariant
+                )
+            }
         }
     }
 }

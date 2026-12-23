@@ -2,6 +2,37 @@
 
 ---
 
+## v2.3.0 - Interface (2026-12-23)
+
+Includes the two sections below. Not yet tested on a device. Colors and theme are unchanged.
+
+### Changed
+- MainScreen.kt: the setup page reads as one sentence, with one status line on top and the send slider pinned above the tabs.
+- All screens: far less text, in plain words.
+- ResponseDashboard.kt: urgent replies come first and every contact has a Call button.
+- SettingsDialog.kt: shorter, with new groups; "Listen for replies" uses - and + buttons.
+- FirstLaunchScreen.kt / TutorialOverlay.kt: shorter; "Next" stays in view.
+
+### Fixed
+- ResponseDashboard.kt: said it was monitoring for alerts while alert access was off. Fix: shows the real state.
+- SwipeToConfirm.kt: in right-to-left languages the send thumb moved against the finger. Fix: always slides left to right.
+- FirstLaunchScreen.kt: after a permission was refused twice, its button did nothing and setup was stuck. Fix: opens the app's settings.
+- TriggerInput.kt: pasting a list of alert words separated by commas kept only the last one. Fix: all are added.
+- SendDialogs.kt: the code dialog counted only the open scenario's people, though every unlocked scenario is sent. Fix: counts everyone.
+- StatusPopup.kt: offered "Dismiss" while the last texts were still going out. Fix: waits for them.
+- EmergencySendingService.kt: the notification counted failed texts as completed. Fix: counts sent texts.
+- RecipientsInput.kt: the contacts button did nothing once Android stopped asking for access. Fix: opens the app's settings.
+- SettingsDialog.kt: "Add nearby events" didn't say that it sends the location to a server. Fix: says so.
+- SettingsDialog.kt: the keyboard's Send button skipped the number check on a test text. Fix: checked too.
+- MainScreen.kt / TutorialOverlay.kt: tutorial step 4 highlighted something off screen, and cards could be cut off. Fix: each step scrolls into view.
+- ResponseDashboard.kt: Clear buttons deleted at once. Fix: ask first.
+- TriggerInput.kt: no way back to the automatic region. Fix: added.
+- SettingsDialog.kt / MainScreen.kt: links and file pickers crashed on phones without an app for them. Fix: shows a message.
+- MainActivity.kt: status bar icons followed the phone's theme, not the app's. Fix: follow the app.
+- FirstLaunchScreen.kt: checked permissions every second. Fix: checks when the user comes back.
+
+---
+
 ## Unreleased - Behaviour changes after the audit (2026-12-23)
 
 Not yet tested on a device.

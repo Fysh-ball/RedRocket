@@ -1,60 +1,80 @@
 package site.fysh.redrocket.ui
 
-import android.content.Intent
+import android.Manifest
+import android.content.ActivityNotFoundException
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.util.Log
+import android.widget.Toast
+import androidx.activity.compose.ManagedActivityResultLauncher
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import android.widget.Toast
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Archive
-import androidx.compose.material.icons.filled.BugReport
-import androidx.compose.material.icons.filled.DarkMode
-import androidx.compose.material.icons.filled.FileOpen
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.ui.res.painterResource
-import site.fysh.redrocket.R
 import androidx.compose.material.icons.filled.KeyboardArrowUp
-import androidx.compose.material.icons.automirrored.filled.MenuBook
-import androidx.compose.material.icons.automirrored.filled.Send
-import androidx.compose.material.icons.filled.Notifications
-import androidx.compose.material.icons.filled.NotificationsActive
-import androidx.compose.material.icons.filled.Palette
-import androidx.compose.material.icons.filled.Storage
-import androidx.compose.material.icons.filled.Timer
-import androidx.compose.material.icons.filled.Warning
-import site.fysh.redrocket.util.AlertSensitivity
+import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.window.Dialog
+import androidx.core.content.ContextCompat
+import androidx.documentfile.provider.DocumentFile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import site.fysh.redrocket.BuildConfig
+import site.fysh.redrocket.R
+import site.fysh.redrocket.util.AlertSensitivity
+
+/** Taps on the version number that unlock the debug tools. */
+private const val DEV_TAPS = 7
+
+private val THEMES = listOf(
+    AppTheme.SYSTEM to "Same as phone",
+    AppTheme.GRAY to "Graphite gray",
+    AppTheme.LIGHT to "Pure light",
+    AppTheme.NIGHT to "Deep night"
+)
+
+private val SENSITIVITIES = listOf(
+    AlertSensitivity.HIGH to "All alerts",
+    AlertSensitivity.MEDIUM to "Serious emergencies",
+    AlertSensitivity.LOW to "Critical only"
+)
+
+private val MANUAL = listOf(
+    "Quick start" to "1. Add alert words.\n2. Add people.\n3. Write a message.\n\nWhen an alert matches, they get your text.",
+    "Scenarios" to "One plan per situation, such as family or work. Each has its own words, people and message.",
+    "Alert words" to "Tap + to pick common emergencies, or type your own. An alert with a phrase to ignore never sends.",
+    "Replies" to "People reply 1 for safe, 2 for updates, 3 for urgent. See them on the Dashboard.",
+    "All apps" to "Off by default. When on, words in any app's notifications can send your texts.",
+    "Phone locked or off" to "Works while locked. When the phone is off, nothing is sent.",
+    "Your data" to "Your plans and contacts stay on your phone. I don't want your data."
+)
 
 @Composable
 fun SettingsDialog(
@@ -68,828 +88,326 @@ fun SettingsDialog(
     onThemeChange: (AppTheme) -> Unit,
     onReplyListenHoursChange: (Int) -> Unit,
     onAlertSensitivityChange: (AlertSensitivity) -> Unit,
-    onSetAutoBackupFolder: (android.net.Uri) -> Unit = {},
-    onExportScenarios: (android.net.Uri) -> Unit = {},
-    onImportScenarios: (android.net.Uri) -> Unit = {},
+    onSetAutoBackupFolder: (Uri) -> Unit = {},
+    onExportScenarios: (Uri) -> Unit = {},
+    onImportScenarios: (Uri) -> Unit = {},
     onSendTestMessage: (String) -> Unit = {},
     onLocationEnrichmentToggle: (Boolean) -> Unit = {},
     onReplayTutorial: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
-    var simCount by remember { mutableStateOf(TextFieldValue("10")) }
-    var simFailureRatePercent by remember {
-        mutableStateOf(TextFieldValue("${(uiState.failureRate * 100).toInt()}"))
-    }
-    var listenHoursInput by remember(uiState.replyListenHours) {
-        mutableStateOf(TextFieldValue(uiState.replyListenHours.toString()))
-    }
-    var showTestSendDialog by remember { mutableStateOf(false) }
-    var showSimConfirmDialog by remember { mutableStateOf(false) }
-    var testPhoneInput by remember { mutableStateOf(TextFieldValue("")) }
-    var devTapCount by remember { mutableStateOf(0) }
-    val devUnlocked = uiState.isDebugEnabled || devTapCount >= 7
+    var showTestSend by remember { mutableStateOf(false) }
+    var devTapCount by remember { mutableIntStateOf(0) }
+    // Production always sends real texts, so it has no debug mode
+    val devUnlocked = !BuildConfig.IS_PRODUCTION && (uiState.isDebugEnabled || devTapCount >= DEV_TAPS)
     val context = LocalContext.current
 
-    val exportLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.CreateDocument("application/json")
-    ) { uri -> uri?.let { onExportScenarios(it) } }
-
-    val importLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.OpenDocument()
-    ) { uri -> uri?.let { onImportScenarios(it) } }
-
-    val backupFolderLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.OpenDocumentTree()
-    ) { uri -> uri?.let { onSetAutoBackupFolder(it) } }
+    val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        uri?.let(onExportScenarios)
+    }
+    val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri?.let(onImportScenarios)
+    }
+    val backupFolderLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        uri?.let(onSetAutoBackupFolder)
+    }
+    val locationLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) onLocationEnrichmentToggle(true)
+        else Toast.makeText(context, "Location is blocked for Red Rocket", Toast.LENGTH_SHORT).show()
+    }
+    fun <I> open(launcher: ManagedActivityResultLauncher<I, *>, input: I) {
+        try {
+            launcher.launch(input)
+        } catch (e: ActivityNotFoundException) {
+            Log.w("SettingsDialog", "No file picker: ${e.message}")
+            Toast.makeText(context, "No app here can open files", Toast.LENGTH_SHORT).show()
+        }
+    }
 
     Dialog(onDismissRequest = onDismiss) {
         Surface(
-            shape = RoundedCornerShape(24.dp),
+            shape = MaterialTheme.shapes.extraLarge,
             color = MaterialTheme.colorScheme.surface,
-            modifier = Modifier.fillMaxWidth().fillMaxHeight(0.87f),
-            tonalElevation = 8.dp
+            tonalElevation = 8.dp,
+            modifier = Modifier.fillMaxWidth().fillMaxHeight(0.87f)
         ) {
-            Column(modifier = Modifier.fillMaxSize()) {
-                // Header
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.3f))
-                        .padding(vertical = 20.dp, horizontal = 24.dp)
-                ) {
-                    Text(
-                        "Settings",
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                }
-
-                val scrollState = rememberScrollState()
+            Column {
+                Text(
+                    "Settings",
+                    style = MaterialTheme.typography.headlineSmall,
+                    modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 12.dp).semantics { heading() }
+                )
                 Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .drawWithContent {
-                            drawContent()
-                            val viewport = size.height
-                            if (scrollState.maxValue > 0) {
-                                val totalContent = scrollState.maxValue.toFloat() + viewport
-                                val thumbH = (viewport / totalContent) * viewport
-                                val thumbY = (scrollState.value.toFloat() / scrollState.maxValue) * (viewport - thumbH)
-                                drawRoundRect(
-                                    color = androidx.compose.ui.graphics.Color.Gray.copy(alpha = 0.45f),
-                                    topLeft = Offset(size.width - 6.dp.toPx(), thumbY),
-                                    size = Size(4.dp.toPx(), thumbH),
-                                    cornerRadius = CornerRadius(2.dp.toPx())
-                                )
-                            }
-                        }
-                        .verticalScroll(scrollState)
-                        .padding(horizontal = 20.dp, vertical = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                    modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp),
+                    verticalArrangement = Arrangement.spacedBy(28.dp)
                 ) {
-                    // Appearance section
-                    SettingsSection(title = "Appearance", icon = Icons.Default.Palette) {
-                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    Icons.Default.DarkMode,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                                Spacer(Modifier.width(12.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        "App Theme",
-                                        style = MaterialTheme.typography.bodyLarge,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    Text(
-                                        "Change the visual style",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
-                            ThemeDropdown(selected = uiState.theme, onSelect = onThemeChange)
+                    Section("Appearance") {
+                        ChoiceRow("Theme", THEMES, uiState.theme, onThemeChange)
+                    }
+
+                    Section("Alerts") {
+                        ChoiceRow("Watch for", SENSITIVITIES, uiState.alertSensitivity, onAlertSensitivityChange)
+                        SwitchRow(
+                            "Send on test alerts", "Sends real texts, marked TEST ONLY. Test alerts must be on in your phone's settings.",
+                            uiState.allowTestAlerts, onAllowTestAlertsToggle
+                        )
+                        SwitchRow("Watch all apps", "May cause false alarms", uiState.isWideSpreadEnabled, onWideSpreadToggle)
+                    }
+
+                    Section("After sending") {
+                        HoursRow(uiState.replyListenHours, onReplyListenHoursChange)
+                        SwitchRow(
+                            "Add nearby events", "Sends your location to Event Horizon",
+                            uiState.isLocationEnrichmentEnabled
+                        ) { enabled ->
+                            val allowed = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) ==
+                                PackageManager.PERMISSION_GRANTED
+                            if (!enabled || allowed) onLocationEnrichmentToggle(enabled)
+                            else locationLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
                         }
                     }
 
-                    // Detection section
-                    SettingsSection(title = "Detection", icon = Icons.Default.Notifications) {
-                        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                            // Sensitivity
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(
-                                        Icons.Default.Warning,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                    Spacer(Modifier.width(12.dp))
-                                    Column {
-                                        Text(
-                                            "Alert Sensitivity",
-                                            style = MaterialTheme.typography.bodyLarge,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                        Text(
-                                            "High detects more, Low reduces false alarms",
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                }
-                                AlertSensitivityDropdown(selected = uiState.alertSensitivity, onSelect = onAlertSensitivityChange)
-                            }
-
-                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-
-                            // Wide Spread
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    Icons.Default.Notifications,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                                Spacer(Modifier.width(12.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        "Global Keyword Detection",
-                                        style = MaterialTheme.typography.bodyLarge,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    Text(
-                                        "Monitor all app notifications",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                Switch(checked = uiState.isWideSpreadEnabled, onCheckedChange = onWideSpreadToggle)
-                            }
-
-                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-
-                            // Test alerts
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    Icons.Default.NotificationsActive,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                                Spacer(Modifier.width(12.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        "Send on Test Alerts",
-                                        style = MaterialTheme.typography.bodyLarge,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    Text(
-                                        "Official test alerts text your contacts for real, marked TEST ONLY. " +
-                                            "Test alerts must also be on in your phone's emergency alert settings.",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                Switch(checked = uiState.allowTestAlerts, onCheckedChange = onAllowTestAlertsToggle)
-                            }
-                        }
+                    Section("Test") {
+                        WideButton("Send a test text") { showTestSend = true }
                     }
 
-                    // Timeline section
-                    SettingsSection(title = "Timeline", icon = Icons.Default.Timer) {
-                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    Icons.Default.Timer,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                                Spacer(Modifier.width(12.dp))
-                                Column {
-                                    Text(
-                                        "Reply Listening Duration",
-                                        style = MaterialTheme.typography.bodyLarge,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    Text(
-                                        "Monitor replies after sending (1-24 hours)",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
-                            OutlinedTextField(
-                                value = listenHoursInput,
-                                onValueChange = { newValue ->
-                                    val numeric = newValue.text.filter { it.isDigit() }
-                                    val clamped = numeric.toIntOrNull()?.coerceIn(1, 24)
-                                    listenHoursInput = newValue.copy(text = clamped?.toString() ?: numeric)
-                                    clamped?.let { onReplyListenHoursChange(it) }
-                                },
-                                modifier = Modifier.fillMaxWidth(),
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                shape = RoundedCornerShape(12.dp),
-                                singleLine = true,
-                                suffix = { Text("hr") },
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                                    focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
-                                )
-                            )
-                            val currentHours = listenHoursInput.text.toIntOrNull() ?: 1
-                            if (currentHours > 1) {
-                                Surface(
-                                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.3f),
-                                    shape = RoundedCornerShape(8.dp),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(10.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Icon(Icons.Default.Warning, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
-                                        Text("Extended monitoring uses more battery", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
-                                    }
-                                }
+                    Section("Backup") {
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            WideButton("Export", Modifier.weight(1f)) { open(exportLauncher, "redrocket-backup.json") }
+                            WideButton("Import", Modifier.weight(1f)) {
+                                open(importLauncher, arrayOf("application/json", "application/octet-stream", "*/*"))
                             }
                         }
+                        Hint("Importing keeps what you have and updates matching scenarios.")
+                        BackupFolderRow(uiState.autoBackupUri) { open(backupFolderLauncher, null) }
                     }
 
-                    // Location enrichment section
-                    SettingsSection(title = "Location", icon = Icons.Default.LocationOn) {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        "Enrich alerts with location",
-                                        style = MaterialTheme.typography.bodyLarge,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    Text(
-                                        "Adds nearby event details from Event Horizon to outgoing messages",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                val locationPermissionLauncher = rememberLauncherForActivityResult(
-                                    ActivityResultContracts.RequestPermission()
-                                ) { granted ->
-                                    if (granted) {
-                                        onLocationEnrichmentToggle(true)
-                                    }
-                                    // If denied, toggle stays off - no action needed
-                                }
-                                Switch(
-                                    checked = uiState.isLocationEnrichmentEnabled,
-                                    onCheckedChange = { enabled ->
-                                        if (!enabled) {
-                                            onLocationEnrichmentToggle(false)
-                                        } else {
-                                            val hasPermission = androidx.core.content.ContextCompat.checkSelfPermission(
-                                                context,
-                                                android.Manifest.permission.ACCESS_COARSE_LOCATION
-                                            ) == android.content.pm.PackageManager.PERMISSION_GRANTED
-                                            if (hasPermission) {
-                                                onLocationEnrichmentToggle(true)
-                                            } else {
-                                                locationPermissionLauncher.launch(android.Manifest.permission.ACCESS_COARSE_LOCATION)
-                                            }
-                                        }
-                                    }
-                                )
-                            }
-                        }
-                    }
-
-                    // Data management section
-                    SettingsSection(title = "Data", icon = Icons.Default.Storage) {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Text(
-                                "Back up or restore all scenarios and block phrases.",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                OutlinedButton(
-                                    onClick = {
-                                        exportLauncher.launch("redrocket-backup.json")
-                                    },
-                                    modifier = Modifier.weight(1f),
-                                    shape = RoundedCornerShape(12.dp)
-                                ) {
-                                    Icon(Icons.Default.Archive, contentDescription = null, modifier = Modifier.size(20.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("Export")
-                                }
-                                Button(
-                                    onClick = {
-                                        importLauncher.launch(arrayOf("application/json", "application/octet-stream", "*/*"))
-                                    },
-                                    modifier = Modifier.weight(1f),
-                                    shape = RoundedCornerShape(12.dp)
-                                ) {
-                                    Icon(Icons.Default.FileOpen, contentDescription = null, modifier = Modifier.size(20.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("Import")
-                                }
-                            }
-                            Surface(
-                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                                shape = RoundedCornerShape(8.dp),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Text(
-                                        "Import merges with existing data. Scenarios with matching IDs are updated.",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    val context = LocalContext.current
-                                    var folderName by remember { mutableStateOf("Default (app storage)") }
-                                    LaunchedEffect(uiState.autoBackupUri) {
-                                        folderName = if (uiState.autoBackupUri.isEmpty()) {
-                                            "Default (app storage)"
-                                        } else {
-                                            withContext(Dispatchers.IO) {
-                                                androidx.documentfile.provider.DocumentFile
-                                                    .fromTreeUri(context, Uri.parse(uiState.autoBackupUri))
-                                                    ?.name ?: uiState.autoBackupUri
-                                            }
-                                        }
-                                    }
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Text(
-                                            "Auto-backup folder: $folderName",
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                        TextButton(onClick = { backupFolderLauncher.launch(null) }) {
-                                            Text("Change", style = MaterialTheme.typography.bodyMedium)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // Test send section
-                    SettingsSection(title = "Test Send", icon = Icons.AutoMirrored.Filled.Send) {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Text(
-                                "Send a real SMS to verify your messaging pipeline is working. Standard carrier charges may apply.",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Button(
-                                onClick = { showTestSendDialog = true },
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(12.dp)
-                            ) {
-                                Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null, modifier = Modifier.size(20.dp))
-                                Spacer(Modifier.width(8.dp))
-                                Text("Send Test Message")
-                            }
-                        }
-                    }
-
-                    // Debug section - hidden until unlocked by tapping version 7 times
                     if (devUnlocked) {
-                        // Auto-enable debug on first unlock
-                        LaunchedEffect(devUnlocked) {
-                            if (!uiState.isDebugEnabled) onToggleDebug(true)
-                        }
-                        SettingsSection(title = "Debug Mode", icon = Icons.Default.BugReport, color = MaterialTheme.colorScheme.error) {
-                            Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(Icons.Default.BugReport, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(20.dp))
-                                    Spacer(Modifier.width(12.dp))
-                                    Text("Developer Debug Tools", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                                    Switch(checked = uiState.isDebugEnabled, onCheckedChange = onToggleDebug, colors = SwitchDefaults.colors(checkedThumbColor = MaterialTheme.colorScheme.error, checkedTrackColor = MaterialTheme.colorScheme.errorContainer))
-                                }
-                                if (uiState.isDebugEnabled) {
-                                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Text("Force Sequential Sending", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-                                            Switch(checked = uiState.isForceSequential, onCheckedChange = onForceSequentialChange)
-                                        }
-                                        OutlinedTextField(
-                                            value = simCount,
-                                            onValueChange = { newValue ->
-                                                val numeric = newValue.text.filter { c -> c.isDigit() }
-                                                val clamped = numeric.toIntOrNull()?.coerceIn(1, 1000)?.toString() ?: ""
-                                                simCount = newValue.copy(text = clamped)
-                                            },
-                                            label = { Text("Simulation Batch Size") },
-                                            modifier = Modifier.fillMaxWidth(),
-                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                            shape = RoundedCornerShape(12.dp)
-                                        )
-                                        OutlinedTextField(
-                                            value = simFailureRatePercent,
-                                            onValueChange = { newValue ->
-                                                val numeric = newValue.text.filter { it.isDigit() }
-                                                val clamped = numeric.toIntOrNull()?.coerceIn(0, 100)?.toString() ?: ""
-                                                simFailureRatePercent = newValue.copy(text = clamped)
-                                                onFailureRateChange((clamped.toDoubleOrNull() ?: 0.0) / 100.0)
-                                            },
-                                            label = { Text("Simulated Network Failure") },
-                                            suffix = { Text("%") },
-                                            modifier = Modifier.fillMaxWidth(),
-                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                            shape = RoundedCornerShape(12.dp)
-                                        )
-                                        Button(
-                                            onClick = { showSimConfirmDialog = true },
-                                            modifier = Modifier.fillMaxWidth(),
-                                            shape = RoundedCornerShape(12.dp),
-                                            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.secondary)
-                                        ) {
-                                            Text("Run Mock Sending Test")
-                                        }
-                                    }
-                                }
-                            }
+                        Section("Debug") {
+                            DebugTools(uiState, onToggleDebug, onForceSequentialChange, onFailureRateChange, onRunSimulation)
                         }
                     }
 
-                    // Help section
-                    SettingsSection(title = "Help \u0026 Resources", icon = Icons.AutoMirrored.Filled.MenuBook) {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            var manualExpanded by remember { mutableStateOf(false) }
-                            OutlinedButton(
-                                onClick = { manualExpanded = !manualExpanded },
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(12.dp)
-                            ) {
-                                Icon(Icons.AutoMirrored.Filled.MenuBook, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(12.dp))
-                                Text("User Manual", modifier = Modifier.weight(1f))
-                                Icon(if (manualExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown, contentDescription = if (manualExpanded) "Collapse" else "Expand")
-                            }
-                            if (manualExpanded) {
-                                UserManualSection(onReplayTutorial = onReplayTutorial)
-                            }
-                        }
+                    Section("Help") {
+                        Column { MANUAL.forEach { (title, text) -> ManualEntry(title, text) } }
+                        WideButton("Replay the tutorial", onClick = onReplayTutorial)
+                        WideButton("Check for updates", icon = R.drawable.ic_github) { context.openWeb("https://github.com/Fysh-ball/RedRocket/releases") }
+                        WideButton("Buy me a cup of rice", icon = R.drawable.ic_kofi) { context.openWeb("https://ko-fi.com/fysh_yum") }
                     }
-                    // Version tap target - tap 7 times to unlock dev mode
-                    Box(
+
+                    Text(
+                        "Red Rocket ${BuildConfig.VERSION_NAME}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable {
-                                if (!devUnlocked) {
-                                    devTapCount++
-                                    val remaining = 7 - devTapCount
-                                    when {
-                                        remaining in 1..3 -> Toast
-                                            .makeText(context, "You are $remaining steps away from being a developer.", Toast.LENGTH_SHORT)
-                                            .show()
-                                        remaining == 0 -> Toast
-                                            .makeText(context, "You are now a developer!", Toast.LENGTH_SHORT)
-                                            .show()
-                                    }
+                            .clickable(enabled = !BuildConfig.IS_PRODUCTION && !devUnlocked) {
+                                devTapCount++
+                                val left = DEV_TAPS - devTapCount
+                                if (left == 0) onToggleDebug(true)
+                                val text = when (left) {
+                                    0 -> "Debug mode is on"
+                                    in 1..3 -> "${count(left, "tap", "taps")} to debug mode"
+                                    else -> return@clickable
                                 }
+                                Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
                             }
-                            .padding(vertical = 12.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            "Red Rocket v${BuildConfig.VERSION_NAME}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
-                        )
-                    }
-                }
-
-                // Footer
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                    contentAlignment = Alignment.CenterEnd
-                ) {
-                    Button(
-                        onClick = onDismiss,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.height(48.dp).width(100.dp)
-                    ) {
-                        Text("Done", fontWeight = FontWeight.Bold)
-                    }
-                }
-            }
-        }
-    if (showTestSendDialog) {
-        AlertDialog(
-            onDismissRequest = { showTestSendDialog = false; testPhoneInput = TextFieldValue("") },
-            title = { Text("Send Test Message", fontWeight = FontWeight.Bold) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(
-                        "A real SMS will be sent to this number with a [TEST] prefix. Use your own number to confirm delivery. Standard carrier charges may apply.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    val focusManager = LocalFocusManager.current
-                    OutlinedTextField(
-                        value = testPhoneInput,
-                        onValueChange = { testPhoneInput = it },
-                        label = { Text("Phone number") },
-                        placeholder = { Text("+1 555 000 0000") },
-                        modifier = Modifier.fillMaxWidth(),
-                        keyboardOptions = KeyboardOptions(
-                            keyboardType = KeyboardType.Phone,
-                            imeAction = ImeAction.Send
-                        ),
-                        keyboardActions = KeyboardActions(onSend = {
-                            val phone = testPhoneInput.text.trim()
-                            if (phone.isNotBlank()) {
-                                focusManager.clearFocus()
-                                onSendTestMessage(phone)
-                                showTestSendDialog = false
-                                testPhoneInput = TextFieldValue("")
-                            }
-                        }),
-                        singleLine = true,
-                        shape = RoundedCornerShape(12.dp)
+                            .padding(vertical = 16.dp)
                     )
                 }
-            },
-            confirmButton = {
-                // Validate digit count to match RecipientsInput's 7..15 range so the
-                // user gets the same feedback in both code paths.
-                val phoneDigitsCount = testPhoneInput.text.filter { it.isDigit() }.length
-                val phoneValid = phoneDigitsCount in 7..15
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
                 Button(
-                    onClick = {
-                        val phone = testPhoneInput.text.trim()
-                        if (phoneValid) {
-                            onSendTestMessage(phone)
-                            showTestSendDialog = false
-                            testPhoneInput = TextFieldValue("")
-                        }
-                    },
-                    enabled = phoneValid
-                ) {
-                    Text("Send")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showTestSendDialog = false; testPhoneInput = TextFieldValue("") }) {
-                    Text("Cancel")
-                }
+                    onClick = onDismiss,
+                    shape = MaterialTheme.shapes.medium,
+                    modifier = Modifier.fillMaxWidth().padding(16.dp).heightIn(min = 52.dp)
+                ) { Text("Done") }
             }
+        }
+        if (showTestSend) TestSendSheet(onSendTestMessage) { showTestSend = false }
+    }
+}
+
+@Composable
+private fun Section(title: String, content: @Composable ColumnScope.() -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text(
+            title,
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.semantics { heading() }
         )
-    }
-
-    if (showSimConfirmDialog) {
-        val count = (simCount.text.toIntOrNull() ?: 10).coerceAtLeast(1)
-        AlertDialog(
-            onDismissRequest = { showSimConfirmDialog = false },
-            title = { Text("Run Mock Sending Test?", fontWeight = FontWeight.Bold) },
-            text = { Text("This will simulate sending $count message(s) using fake SMS. No real messages will be sent.") },
-            confirmButton = {
-                Button(onClick = {
-                    showSimConfirmDialog = false
-                    val rate = (simFailureRatePercent.text.toDoubleOrNull() ?: 0.0) / 100.0
-                    onRunSimulation(count, rate)
-                }) { Text("Run") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showSimConfirmDialog = false }) { Text("Cancel") }
-            }
-        )
-    }
+        content()
     }
 }
 
 @Composable
-private fun SettingsSection(
-    title: String,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    color: Color = MaterialTheme.colorScheme.primary,
-    content: @Composable () -> Unit
-) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+private fun Hint(text: String) =
+    Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+
+@Composable
+private fun SwitchRow(title: String, hint: String?, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .toggleable(value = checked, role = Role.Switch, onValueChange = onChange),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 12.dp)) {
-                Icon(icon, contentDescription = null, tint = color, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    title.uppercase(),
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = color,
-                    letterSpacing = 1.sp
-                )
-            }
-            content()
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge)
+            if (hint != null) Hint(hint)
         }
+        Switch(checked = checked, onCheckedChange = null)
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ThemeDropdown(
-    selected: AppTheme,
-    onSelect: (AppTheme) -> Unit
-) {
-    val options = listOf(
-        AppTheme.SYSTEM to "Follow System",
-        AppTheme.GRAY   to "Graphite Gray",
-        AppTheme.LIGHT  to "Pure Light",
-        AppTheme.NIGHT  to "Deep Night"
-    )
+private fun <T> ChoiceRow(title: String, options: List<Pair<T, String>>, selected: T, onSelect: (T) -> Unit) {
     var expanded by remember { mutableStateOf(false) }
-    val selectedLabel = options.firstOrNull { it.first == selected }?.second ?: "Follow System"
-
-    ExposedDropdownMenuBox(
-        expanded = expanded,
-        onExpandedChange = { expanded = it },
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        OutlinedCard(
-            onClick = {},
-            modifier = Modifier.fillMaxWidth().height(52.dp).menuAnchor(MenuAnchorType.PrimaryNotEditable),
-            shape = RoundedCornerShape(12.dp),
-            colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.2f))
-        ) {
-            Row(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(selectedLabel, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded)
-            }
-        }
-        ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            options.forEach { (theme, label) ->
-                DropdownMenuItem(
-                    text = { Text(label, fontWeight = if (theme == selected) FontWeight.Bold else FontWeight.Normal) },
-                    onClick = { onSelect(theme); expanded = false }
-                )
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun AlertSensitivityDropdown(
-    selected: AlertSensitivity,
-    onSelect: (AlertSensitivity) -> Unit
-) {
-    val options = listOf(
-        AlertSensitivity.HIGH   to "High (All Alerts)",
-        AlertSensitivity.MEDIUM to "Medium (Serious Emergencies)",
-        AlertSensitivity.LOW    to "Low (Critical Only)"
-    )
-    var expanded by remember { mutableStateOf(false) }
-    val selectedLabel = options.firstOrNull { it.first == selected }?.second ?: "Medium (Serious Emergencies)"
-
-    ExposedDropdownMenuBox(
-        expanded = expanded,
-        onExpandedChange = { expanded = it },
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        OutlinedCard(
-            onClick = {},
-            modifier = Modifier.fillMaxWidth().height(52.dp).menuAnchor(MenuAnchorType.PrimaryNotEditable),
-            shape = RoundedCornerShape(12.dp),
-            colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.2f))
-        ) {
-            Row(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(selectedLabel, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded)
-            }
-        }
-        ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            options.forEach { (sensitivity, label) ->
-                DropdownMenuItem(
-                    text = { Text(label, fontWeight = if (sensitivity == selected) FontWeight.Bold else FontWeight.Normal) },
-                    onClick = { onSelect(sensitivity); expanded = false }
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun UserManualSection(onReplayTutorial: () -> Unit) {
-    val context = LocalContext.current
-    fun openUrl(url: String) {
-        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-    }
-    val sections = listOf(
-        "Quick Start" to "1. Create a scenario and add your activation keywords.\n2. Add the contacts you want to reach and write your message.\n3. That's it. Red Rocket runs in the background and listens for alerts.\n4. When a match hits, your message goes out to everyone on the list.",
-        "Scenarios" to "A scenario is your plan for a specific situation. Each one has its own keywords, contacts, and message. You can have as many as you want: one for family, one for coworkers, one for your building. They each run independently.",
-        "Alert Filters" to "Activation Keywords are the words Red Rocket looks for in incoming alerts. Hit the ⚡ button to pick from common disaster presets, or type in your own. Block Phrases are words or phrases (in any language) that mark an alert as a test or false alarm - matching ones will never trigger sending.",
-        "Response Dashboard" to "Once messages go out, head to the Dashboard tab to see who's replied. Contacts can text back 1 (Safe), 2 (Need Updates), or 3 (Urgent). The list updates as replies come in.",
-        "Listening for Replies" to "After a send, Red Rocket waits for replies for however long you've set (1 to 24 hours). You'll see the timer at the top of the Dashboard. Hit Stop if you want to end it early.",
-        "FAQ" to "Q: Are you gonna steal my data?\nA: All data is stored locally. I do not want your data.\n\nQ: Will my messages be automatically sent?\nA: When a filter matches an alert, the app will first assess if it's a false alarm and if not, it'll send the message.\n\nQ: What's Global Keyword Detection?\nA: While it's not needed or recommended, you can enable the app to listen to every other notification for keywords.\n\nQ: Will this work when My phone is off?\nA: It should work even when your phone's locked, but to be safe check the app dashboard to see if it's listening for responses."
-    )
-
-    var expandedSection by remember { mutableStateOf<String?>(null) }
-
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        sections.forEach { (title, content) ->
-            val isExpanded = expandedSection == title
-            Surface(
-                onClick = { expandedSection = if (isExpanded) null else title },
-                shape = RoundedCornerShape(12.dp),
-                color = if (isExpanded) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.2f)
-                        else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                border = BorderStroke(1.dp, if (isExpanded) MaterialTheme.colorScheme.primary.copy(alpha = 0.2f) else Color.Transparent),
-                modifier = Modifier.fillMaxWidth()
+        Text(title, style = MaterialTheme.typography.bodyLarge)
+        Box {
+            OutlinedButton(
+                onClick = { expanded = true },
+                shape = MaterialTheme.shapes.medium,
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
+                contentPadding = PaddingValues(horizontal = 16.dp),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)
             ) {
-                Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            title,
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Icon(
-                            if (isExpanded) Icons.Default.KeyboardArrowUp
-                            else Icons.Default.KeyboardArrowDown,
-                            contentDescription = if (isExpanded) "Collapse" else "Expand",
-                            modifier = Modifier.size(18.dp),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    if (isExpanded) {
-                        Spacer(Modifier.height(8.dp))
-                        Text(
-                            content,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            lineHeight = 18.sp
-                        )
-                    }
+                Text(options.first { it.first == selected }.second, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+                Icon(Icons.Default.KeyboardArrowDown, contentDescription = "Change")
+            }
+            DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                options.forEach { (value, label) ->
+                    DropdownMenuItem(
+                        text = { Text(label) },
+                        trailingIcon = { RadioButton(selected = value == selected, onClick = null) },
+                        onClick = { expanded = false; onSelect(value) }
+                    )
                 }
             }
         }
+    }
+}
 
-        Spacer(Modifier.height(4.dp))
-
-        Button(
-            onClick = onReplayTutorial,
-            modifier = Modifier.fillMaxWidth().height(48.dp),
-            shape = RoundedCornerShape(12.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.secondaryContainer, contentColor = MaterialTheme.colorScheme.onSecondaryContainer)
-        ) {
-            Icon(Icons.Default.Info, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(12.dp))
-            Text("Setup Tutorial", fontWeight = FontWeight.Bold)
+@Composable
+private fun HoursRow(hours: Int, onChange: (Int) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text("Listen for replies", style = MaterialTheme.typography.bodyLarge)
+            if (hours > 1) Hint("Longer uses more battery")
         }
+        IconButton(onClick = { onChange(hours - 1) }, enabled = hours > 1) { Icon(Icons.Default.Remove, contentDescription = "One hour less") }
+        Text("$hours hr", style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center, modifier = Modifier.widthIn(min = 48.dp))
+        IconButton(onClick = { onChange(hours + 1) }, enabled = hours < 24) { Icon(Icons.Default.Add, contentDescription = "One hour more") }
+    }
+}
 
-        HorizontalDivider(
-            modifier = Modifier.padding(vertical = 4.dp),
-            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
-        )
-
-        // GitHub — check for updates (sideloaded builds have no auto-update)
-        OutlinedButton(
-            onClick = { openUrl("https://github.com/Fysh-ball/RedRocket") },
-            modifier = Modifier.fillMaxWidth().height(48.dp),
-            shape = RoundedCornerShape(12.dp)
-        ) {
-            Icon(painterResource(R.drawable.ic_github), contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(12.dp))
-            Text("Check for Updates on GitHub", modifier = Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
-        }
-
-        // Ko-fi — support the developer
-        OutlinedButton(
-            onClick = { openUrl("https://ko-fi.com/fysh_yum") },
-            modifier = Modifier.fillMaxWidth().height(48.dp),
-            shape = RoundedCornerShape(12.dp)
-        ) {
-            Icon(painterResource(R.drawable.ic_kofi), contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(12.dp))
-            Text("Wanna Buy Me a Cup of Rice?", modifier = Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
+@Composable
+private fun BackupFolderRow(folderUri: String, onChange: () -> Unit) {
+    val context = LocalContext.current
+    val folder by produceState("App storage", folderUri) {
+        value = if (folderUri.isEmpty()) "App storage" else withContext(Dispatchers.IO) {
+            DocumentFile.fromTreeUri(context, Uri.parse(folderUri))?.name ?: folderUri
         }
     }
-}       
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text("Automatic backup", style = MaterialTheme.typography.bodyLarge)
+            Hint(folder)
+        }
+        TextButton(onClick = onChange) { Text("Change") }
+    }
+}
+
+@Composable
+private fun WideButton(label: String, modifier: Modifier = Modifier, icon: Int? = null, onClick: () -> Unit) {
+    OutlinedButton(
+        onClick = onClick,
+        shape = MaterialTheme.shapes.medium,
+        modifier = modifier.fillMaxWidth().heightIn(min = 52.dp)
+    ) {
+        if (icon != null) {
+            Icon(painterResource(icon), contentDescription = null, modifier = Modifier.size(20.dp))
+            Spacer(Modifier.width(12.dp))
+        }
+        Text(label)
+    }
+}
+
+@Composable
+private fun ManualEntry(title: String, text: String) {
+    var expanded by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth().clickable { expanded = !expanded }) {
+        Row(Modifier.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(title, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+            Icon(
+                if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                contentDescription = if (expanded) "Hide" else "Show",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        AnimatedVisibility(expanded, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
+            Box(Modifier.padding(bottom = 12.dp)) { Hint(text) }
+        }
+    }
+}
+
+@Composable
+private fun TestSendSheet(onSend: (String) -> Unit, onDismiss: () -> Unit) {
+    var phone by remember { mutableStateOf("") }
+    val focusRequester = remember { FocusRequester() }
+    // Same range as a contact's number
+    val valid = phone.count { it.isDigit() } in 7..15
+    InputSheet("Send a test text", onDismiss, focusRequester) { close ->
+        val send = { if (valid) { onSend(phone.trim()); close() } }
+        OutlinedTextField(
+            value = phone,
+            onValueChange = { phone = it },
+            placeholder = { Text("Your phone number") },
+            supportingText = { Text("Sends one real text, marked TEST") },
+            singleLine = true,
+            shape = MaterialTheme.shapes.medium,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone, imeAction = ImeAction.Send),
+            keyboardActions = KeyboardActions(onSend = { send() }),
+            modifier = Modifier.fillMaxWidth().focusRequester(focusRequester)
+        )
+        SheetButtons("Send", onConfirm = send, onCancel = close, confirmEnabled = valid)
+    }
+}
+
+@Composable
+private fun DebugTools(
+    uiState: MainUiState,
+    onToggleDebug: (Boolean) -> Unit,
+    onForceSequentialChange: (Boolean) -> Unit,
+    onFailureRateChange: (Double) -> Unit,
+    onRunSimulation: (Int, Double) -> Unit
+) {
+    var batch by remember { mutableStateOf("10") }
+    var failure by remember { mutableStateOf("${(uiState.failureRate * 100).toInt()}") }
+    SwitchRow("Debug mode", "No real texts are sent", uiState.isDebugEnabled, onToggleDebug)
+    if (!uiState.isDebugEnabled) return
+    SwitchRow("One text at a time", null, uiState.isForceSequential, onForceSequentialChange)
+    NumberField("Texts to simulate", batch, 1..1000) { batch = it }
+    NumberField("Failures in percent", failure, 0..100) {
+        failure = it
+        onFailureRateChange((it.toDoubleOrNull() ?: 0.0) / 100)
+    }
+    WideButton("Run a mock send") { onRunSimulation(batch.toIntOrNull() ?: 10, (failure.toDoubleOrNull() ?: 0.0) / 100) }
+}
+
+@Composable
+private fun NumberField(label: String, value: String, range: IntRange, onChange: (String) -> Unit) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = { typed -> onChange(typed.filter { it.isDigit() }.toIntOrNull()?.coerceIn(range)?.toString() ?: "") },
+        label = { Text(label) },
+        singleLine = true,
+        shape = MaterialTheme.shapes.medium,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+        modifier = Modifier.fillMaxWidth()
+    )
+}

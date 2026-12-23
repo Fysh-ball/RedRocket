@@ -1,63 +1,44 @@
 package site.fysh.redrocket.ui
 
-import android.content.BroadcastReceiver
-import android.content.Context
-import android.content.Intent
-import android.content.IntentFilter
-import android.net.Uri
-import android.os.Build
-import android.os.PowerManager
-import android.provider.Settings
 import android.widget.Toast
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.animation.*
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import site.fysh.redrocket.utils.AbuseLevel
-import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.NotificationsPaused
-import androidx.compose.material.icons.filled.SystemUpdateAlt
-import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.geometry.Rect as ComposeRect
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.mutableLongStateOf
 import kotlinx.coroutines.delay
 import site.fysh.redrocket.BuildConfig
+import site.fysh.redrocket.util.ReadinessFix
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun MainScreen(viewModel: MainViewModel) {
     val uiState by viewModel.uiState.collectAsState()
@@ -84,7 +65,7 @@ fun MainScreen(viewModel: MainViewModel) {
     val hasUnreadResponses by remember { derivedStateOf { responses.any { it.receivedAt > lastSeenDashboardAt } } }
 
     // Hoisted so the tutorial step-4 LaunchedEffect can programmatically scroll to the message field.
-    // verticalScroll(enabled=false) blocks gestures but animateScrollTo() still works.
+    // verticalScroll(enabled=false) blocks gestures; the tutorial still brings each step into view.
     val scrollState = rememberScrollState()
 
     // One-shot user messages (export/import results, test send feedback) surfaced from the ViewModel.
@@ -101,17 +82,23 @@ fun MainScreen(viewModel: MainViewModel) {
     var triggerBoundsRect    by remember { mutableStateOf<ComposeRect?>(null) }
     var groupHeaderBoundsRect by remember { mutableStateOf<ComposeRect?>(null) }
     var messageBoundsRect    by remember { mutableStateOf<ComposeRect?>(null) }
-    var dashboardTabBoundsRect by remember { mutableStateOf<ComposeRect?>(null) }
     var tabBarBoundsRect       by remember { mutableStateOf<ComposeRect?>(null) }
 
-    // Auto-scroll to the message field when tutorial reaches step 4 (5/6: Your Message).
-    // The main column scroll is disabled during the tutorial so the user can't scroll away from
-    // spotlights, but animateScrollTo() bypasses the gesture lock and works programmatically.
-    LaunchedEffect(uiState.tutorialStep) {
-        if (uiState.tutorialStep == 4 && uiState.showTutorial) {
-            delay(150) // allow layout to report updated messageBoundsRect
-            scrollState.animateScrollTo(scrollState.maxValue)
-        }
+    // The page can't be scrolled by hand during the tutorial, so each step brings its own part into view
+    val scenarioInView = remember { BringIntoViewRequester() }
+    val triggerInView = remember { BringIntoViewRequester() }
+    val groupInView = remember { BringIntoViewRequester() }
+    val messageInView = remember { BringIntoViewRequester() }
+    LaunchedEffect(uiState.tutorialStep, uiState.showTutorial) {
+        if (!uiState.showTutorial) return@LaunchedEffect
+        delay(150) // let the layout settle first
+        when (uiState.tutorialStep) {
+            0, 1 -> scenarioInView
+            2 -> triggerInView
+            3 -> groupInView
+            4 -> messageInView
+            else -> null
+        }?.bringIntoView()
     }
 
     // Auto-advance tutorial step 0 when the user CLOSES the scenario dropdown
@@ -124,10 +111,37 @@ fun MainScreen(viewModel: MainViewModel) {
         tutorialDropdownClosed = false
     }
 
+    // Hiding lasts only while retrying: a new send or the final result shows the popup again
+    var retryPopupHidden by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(uiState.statusIndicators.retrying, uiState.isManualCountdownActive) {
+        if (!uiState.statusIndicators.retrying || uiState.isManualCountdownActive) retryPopupHidden = false
+    }
+    val showStatusPopup = uiState.isSending || uiState.isManualCountdownActive || uiState.showSuccessPopup
+
+    // The send slider stays in reach above the tabs. On a short screen it would leave too little room
+    // to work in, so there it sits at the end of the page instead.
+    val pinLaunch = LocalConfiguration.current.run { screenHeightDp >= 520 && fontScale <= 1.3f }
+    val showLaunch = !showStatusPopup || retryPopupHidden
+    val launchArea = @Composable {
+        LaunchArea(
+            uiState = uiState,
+            onSend = {
+                focusManager.clearFocus()
+                viewModel.initiateManualSend()
+            },
+            onUnlock = { viewModel.onToggleLock(uiState.currentScenario.id) }
+        )
+    }
+
     Box(modifier = Modifier.fillMaxSize()) {
     Scaffold(
-        topBar = {},
         bottomBar = {
+            Column {
+            if (selectedTab == 0 && pinLaunch && showLaunch) {
+                Surface(color = MaterialTheme.colorScheme.surface) {
+                    Box(Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp)) { launchArea() }
+                }
+            }
             BrowserTabBar(
                 selectedTab = selectedTab,
                 onTabSelected = { tab ->
@@ -140,9 +154,9 @@ fun MainScreen(viewModel: MainViewModel) {
                 },
                 hasUnreadResponses = hasUnreadResponses,
                 onSettingsClick = { showSettings = true },
-                onDashboardTabPositioned = { dashboardTabBoundsRect = it.boundsInRoot() },
                 onTabBarPositioned = { tabBarBoundsRect = it.boundsInRoot() }
             )
+            }
         }
     ) { innerPadding ->
         Box(
@@ -170,12 +184,12 @@ fun MainScreen(viewModel: MainViewModel) {
                     responses = responses,
                     logs = logs,
                     pastAlerts = pastAlerts,
-                    onDismiss = { selectedTab = 0 },
+                    isWatching = uiState.isNotificationPermissionGranted,
+                    onOpenAlertSystem = { selectedTab = 0 },
                     onClearResponses = { viewModel.clearAllResponses() },
                     onClearLogs = { viewModel.clearLogs() },
                     onClearPastAlerts = { viewModel.clearPastAlerts() },
-                    onStopListening = { viewModel.stopListening() },
-                    inlineMode = true
+                    onStopListening = { viewModel.stopListening() }
                 )
             } else {
             // Tab 0: Alert System
@@ -183,38 +197,16 @@ fun MainScreen(viewModel: MainViewModel) {
                 modifier = Modifier
                     .fillMaxWidth()
                     .verticalScroll(scrollState, enabled = !uiState.showTutorial)
-                    .padding(horizontal = 20.dp, vertical = 16.dp),
+                    .padding(horizontal = 16.dp, vertical = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                // Tab header
-                Column {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        // Title and version give way first, so the readiness chip is never cut off
-                        Row(
-                            modifier = Modifier.weight(1f).padding(end = 8.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                "Alert System",
-                                style = MaterialTheme.typography.headlineSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                "v${BuildConfig.VERSION_NAME}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        ReadinessChip(uiState, onClick = { showReadiness = true })
-                    }
-                    HorizontalDivider(modifier = Modifier.padding(top = 6.dp))
-                }
+                WatchStatus(
+                    uiState = uiState,
+                    onOpenReadiness = { showReadiness = true },
+                    onTurnOnAccess = { context.openFix(ReadinessFix.ALERT_ACCESS) }
+                )
 
-                // Scenario selector - placed directly under the title
+                // Scenario selector - placed directly under the status
                 ScenarioDropdown(
                     scenarios = uiState.scenarios,
                     selectedScenario = uiState.currentScenario,
@@ -225,83 +217,24 @@ fun MainScreen(viewModel: MainViewModel) {
                     onRenameScenario = { id, name -> viewModel.onRenameScenario(id, name) },
                     onScenariosReordered = { viewModel.onScenariosReordered(it) },
                     onDropdownClosed = { tutorialDropdownClosed = true },
-                    onPositioned = { scenarioBoundsRect = it.boundsInRoot() }
+                    modifier = Modifier.bringIntoViewRequester(scenarioInView)
+                        .onGloballyPositioned { scenarioBoundsRect = it.boundsInRoot() }
                 )
 
-                // Debug mode warning banner (hidden in production builds) - slow breathing pulse.
-                // Timing: 2200ms tween + Reverse = 4400ms full cycle (~0.23 Hz), and the alpha
-                // range is narrowed to 0.90..1.00 so the contrast change is very subtle.
-                // Both are well below the 3 Hz photosensitive epilepsy threshold.
                 if (uiState.isDebugEnabled) {
-                    val infiniteTransition = rememberInfiniteTransition(label = "debugPulse")
-                    val pulseAlpha by infiniteTransition.animateFloat(
-                        initialValue = 0.90f,
-                        targetValue = 1.0f,
-                        animationSpec = infiniteRepeatable(
-                            animation = tween(2200),
-                            repeatMode = RepeatMode.Reverse
-                        ),
-                        label = "pulse"
+                    Notice(
+                        "Debug mode: no real texts are sent",
+                        MaterialTheme.colorScheme.errorContainer, MaterialTheme.colorScheme.onErrorContainer,
+                        onClick = { showSettings = true }
                     )
-                    Surface(
-                        color = Color(0xFFB71C1C).copy(alpha = pulseAlpha),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center
-                        ) {
-                            Text(
-                                "DEBUG MODE - Messages will NOT be sent",
-                                color = Color.White,
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                    }
                 }
 
-                // Abuse-level warning banner (shown for MEDIUM_WARNING and HIGH_WARNING tiers)
                 val abuseWarningText = when (uiState.abuseLevel) {
-                    AbuseLevel.MEDIUM_WARNING ->
-                        "This app is for emergency automated messages. Please use it responsibly."
-                    AbuseLevel.HIGH_WARNING ->
-                        "This is not for group messaging. Please use another messaging app for non-emergencies."
+                    AbuseLevel.MEDIUM_WARNING -> "Please send only in emergencies."
+                    AbuseLevel.HIGH_WARNING -> "Emergencies only. More sends will be paused."
                     else -> null
                 }
-                abuseWarningText?.let { warning ->
-                    Surface(
-                        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.8f),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            warning,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                            color = MaterialTheme.colorScheme.onErrorContainer,
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-                }
-
-                // Send cooldown / error banner
-                uiState.errorMessage?.let { errorMsg ->
-                    Surface(
-                        color = MaterialTheme.colorScheme.errorContainer,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            errorMsg,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                            color = MaterialTheme.colorScheme.onErrorContainer,
-                            style = MaterialTheme.typography.bodyMedium
-                        )
-                    }
-                }
+                abuseWarningText?.let { Notice(it, MaterialTheme.colorScheme.errorContainer, MaterialTheme.colorScheme.onErrorContainer) }
 
                 // Re-check notification permission on resume so returning from the system
                 // Notification Access settings page reflects instantly.
@@ -314,180 +247,24 @@ fun MainScreen(viewModel: MainViewModel) {
                     onDispose { notifLifecycleOwner.lifecycle.removeObserver(observer) }
                 }
 
-                // Notification Permission Warning
-                if (!uiState.isNotificationPermissionGranted) {
-                    Card(
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.errorContainer,
-                            contentColor = MaterialTheme.colorScheme.onErrorContainer
-                        ),
-                        modifier = Modifier.fillMaxWidth(),
-                        onClick = {
-                            context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
-                        }
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(16.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(16.dp)
-                        ) {
-                            Icon(Icons.Default.NotificationsPaused, contentDescription = null)
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("Detection Offline", fontWeight = FontWeight.Bold)
-                                Text(
-                                    "The app cannot monitor for emergency alerts. Tap to enable Notification Access.",
-                                    fontSize = 14.sp
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // Battery optimization warning - shown if still active (can prevent background sending)
-                val powerManager = remember { context.getSystemService(PowerManager::class.java) }
-                fun isExempt() = powerManager?.isIgnoringBatteryOptimizations(context.packageName) == true
-                var batteryOptDisabled by remember { mutableStateOf(isExempt()) }
-                // Re-check on resume (user returns from battery settings) and on power-save mode change.
-                val lifecycleOwner = LocalLifecycleOwner.current
-                // Use applicationContext so receiver lifetime is decoupled from the Activity.
-                // Compose guarantees onDispose runs before the effect re-launches on key change,
-                // but registration against applicationContext avoids any Activity-context leak
-                // if that ordering ever shifts during configuration change edge cases.
-                val appContext = context.applicationContext
-                DisposableEffect(lifecycleOwner) {
-                    val observer = LifecycleEventObserver { _, event ->
-                        if (event == Lifecycle.Event.ON_RESUME) batteryOptDisabled = isExempt()
-                    }
-                    val receiver = object : BroadcastReceiver() {
-                        override fun onReceive(ctx: Context, intent: Intent?) { batteryOptDisabled = isExempt() }
-                    }
-                    lifecycleOwner.lifecycle.addObserver(observer)
-                    // API 34+ requires an explicit exported/not-exported flag on dynamic receivers.
-                    // Power-save mode is a system broadcast so RECEIVER_EXPORTED is required.
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                        appContext.registerReceiver(
-                            receiver,
-                            IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED),
-                            Context.RECEIVER_EXPORTED
-                        )
-                    } else {
-                        appContext.registerReceiver(receiver, IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED))
-                    }
-                    onDispose {
-                        lifecycleOwner.lifecycle.removeObserver(observer)
-                        appContext.unregisterReceiver(receiver)
-                    }
-                }
-                if (!batteryOptDisabled) {
-                    Card(
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.errorContainer,
-                            contentColor = MaterialTheme.colorScheme.onErrorContainer
-                        ),
-                        modifier = Modifier.fillMaxWidth(),
-                        onClick = {
-                            try {
-                                val intent = android.content.Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
-                                intent.data = Uri.parse("package:${context.packageName}")
-                                context.startActivity(intent)
-                            } catch (e: Exception) {
-                                context.startActivity(android.content.Intent(Settings.ACTION_BATTERY_SAVER_SETTINGS))
-                            }
-                        }
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(16.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(16.dp)
-                        ) {
-                            Icon(Icons.Default.NotificationsPaused, contentDescription = null)
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("Battery Optimization Active", fontWeight = FontWeight.Bold)
-                                Text(
-                                    "Messages may not send when the phone is locked. Tap to disable.",
-                                    fontSize = 14.sp
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // OEM background restriction warning for manufacturers known to aggressively
-                // kill background apps beyond the standard battery optimization setting.
-                val oemName = remember { Build.MANUFACTURER.lowercase() }
-                val isRestrictiveOem = remember {
-                    oemName.contains("xiaomi") || oemName.contains("huawei") ||
-                    oemName.contains("honor") || oemName.contains("oppo") ||
-                    oemName.contains("vivo") || oemName.contains("realme")
-                }
-                if (isRestrictiveOem && !batteryOptDisabled) {
-                    Card(
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f),
-                            contentColor = MaterialTheme.colorScheme.onErrorContainer
-                        ),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(16.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(16.dp)
-                        ) {
-                            Icon(Icons.Default.Warning, contentDescription = null)
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("${Build.MANUFACTURER} Detected", fontWeight = FontWeight.Bold)
-                                Text(
-                                    "This device may also restrict background apps via AutoStart or Power Center settings. Enable AutoStart for Red Rocket in your device's battery settings.",
-                                    fontSize = 14.sp
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // Update available banner — shown once per session, dismissible
-                if (uiState.updateAvailable != null) {
-                    Card(
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.tertiaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onTertiaryContainer
-                        ),
-                        modifier = Modifier.fillMaxWidth(),
-                        onClick = {
-                            try {
-                                context.startActivity(
-                                    android.content.Intent(
-                                        android.content.Intent.ACTION_VIEW,
-                                        android.net.Uri.parse("https://github.com/Fysh-ball/RedRocket/releases")
-                                    )
-                                )
-                            } catch (e: Exception) { android.util.Log.w("MainScreen", "Failed to open URL: ${e.message}") }
-                        }
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            Icon(Icons.Default.SystemUpdateAlt, contentDescription = null)
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("v${uiState.updateAvailable} available", fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                                Text("Tap to download from GitHub", fontSize = 14.sp)
-                            }
-                            IconButton(onClick = { viewModel.dismissUpdate() }, modifier = Modifier.size(32.dp)) {
-                                Icon(Icons.Default.Close, contentDescription = "Dismiss", modifier = Modifier.size(20.dp))
-                            }
-                        }
-                    }
+                // Shown once per session, dismissible
+                uiState.updateAvailable?.let { version ->
+                    Notice(
+                        "Update to version $version",
+                        MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.onPrimaryContainer,
+                        onClick = { context.openWeb("https://github.com/Fysh-ball/RedRocket/releases") },
+                        onDismiss = { viewModel.dismissUpdate() }
+                    )
                 }
 
                 // key() forces full recomposition of input sections when scenario switches,
                 // clearing any stale local draft state (typed-but-not-committed text, open dialogs).
                 key(uiState.currentScenario.id) {
-                    // Alert Filters Section
+                    // Alert filters
                     SectionCard(
-                        title = "Alert Filters",
-                        modifier = Modifier.onGloballyPositioned { triggerBoundsRect = it.boundsInRoot() }
+                        title = "When an alert mentions",
+                        modifier = Modifier.bringIntoViewRequester(triggerInView)
+                            .onGloballyPositioned { triggerBoundsRect = it.boundsInRoot() }
                     ) {
                         TriggerInput(
                             keywordsString = uiState.currentScenario.description,
@@ -507,130 +284,35 @@ fun MainScreen(viewModel: MainViewModel) {
                         )
                     }
 
-                    // Groups Section (recipients + message per group)
-                    SectionCard(title = "Groups") {
-                        GroupsSection(
-                            scenario = uiState.currentScenario,
-                            onAddGroup = { viewModel.onAddGroup() },
-                            onDeleteGroups = { ids -> viewModel.onDeleteGroups(ids) },
-                            onRenameGroup = { groupId, name -> viewModel.onRenameGroup(groupId, name) },
-                            onAddRecipientsToGroup = { groupId, recipients ->
-                                viewModel.onAddRecipientsToGroup(groupId, recipients)
-                            },
-                            onRemoveRecipientFromGroup = { groupId, recipient ->
-                                viewModel.onRemoveRecipientFromGroup(groupId, recipient)
-                            },
-                            onGroupMessageChange = { groupId, msg ->
-                                viewModel.onGroupMessageChange(groupId, msg)
-                            },
-                            onToggleGroupFavorite = { groupId ->
-                                viewModel.onToggleGroupFavorite(groupId)
-                            },
-                            onGroupsReordered = { groups ->
-                                viewModel.onGroupsReordered(groups)
-                            },
-                            onGroupHeaderPositioned = { groupHeaderBoundsRect = it.boundsInRoot() },
-                            onMessageInputPositioned = { messageBoundsRect = it.boundsInRoot() }
-                        )
-                    }
+                    // Two cards: the group's contacts, then its message
+                    GroupsSection(
+                        scenario = uiState.currentScenario,
+                        onAddGroup = { viewModel.onAddGroup() },
+                        onDeleteGroups = { ids -> viewModel.onDeleteGroups(ids) },
+                        onRenameGroup = { groupId, name -> viewModel.onRenameGroup(groupId, name) },
+                        onAddRecipientsToGroup = { groupId, recipients ->
+                            viewModel.onAddRecipientsToGroup(groupId, recipients)
+                        },
+                        onRemoveRecipientFromGroup = { groupId, recipient ->
+                            viewModel.onRemoveRecipientFromGroup(groupId, recipient)
+                        },
+                        onGroupMessageChange = { groupId, msg ->
+                            viewModel.onGroupMessageChange(groupId, msg)
+                        },
+                        onToggleGroupFavorite = { groupId ->
+                            viewModel.onToggleGroupFavorite(groupId)
+                        },
+                        onGroupsReordered = { groups ->
+                            viewModel.onGroupsReordered(groups)
+                        },
+                        groupHeaderModifier = Modifier.bringIntoViewRequester(groupInView)
+                            .onGloballyPositioned { groupHeaderBoundsRect = it.boundsInRoot() },
+                        messageInputModifier = Modifier.bringIntoViewRequester(messageInView)
+                            .onGloballyPositioned { messageBoundsRect = it.boundsInRoot() }
+                    )
                 }
 
-                // Scenario Lock Status
-                val isLocked = uiState.currentScenario.isLocked
-                if (isLocked) {
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Lock,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onErrorContainer
-                            )
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    "Scenario Locked",
-                                    fontWeight = FontWeight.Bold,
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    color = MaterialTheme.colorScheme.onErrorContainer
-                                )
-                                Text(
-                                    if (uiState.currentScenario.unlockAt > 0) {
-                                        "Already sent. Unlocks by itself at " +
-                                            android.text.format.DateFormat.getTimeFormat(context)
-                                                .format(java.util.Date(uiState.currentScenario.unlockAt)) +
-                                            ", or reset it now."
-                                    } else {
-                                        "Triggers are blocked until this scenario is reset."
-                                    },
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.7f)
-                                )
-                            }
-                            Button(
-                                onClick = { viewModel.onToggleLock(uiState.currentScenario.id) },
-                                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
-                            ) {
-                                Text("Reset / Unlock", fontWeight = FontWeight.Bold)
-                            }
-                        }
-                    }
-                }
-
-                // --- Cooldown state ---
-                var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
-                LaunchedEffect(uiState.lastSendCompletedAt) {
-                    if (uiState.lastSendCompletedAt == 0L) return@LaunchedEffect
-                    val cooldownDuration = 60_000L
-                    while (true) {
-                        delay(1000L)
-                        nowMs = System.currentTimeMillis()
-                        if ((nowMs - uiState.lastSendCompletedAt) >= cooldownDuration) break
-                    }
-                }
-                val cooldownMs = 60_000L
-                val cooldownSecondsRemaining = if (uiState.lastSendCompletedAt > 0) {
-                    ((cooldownMs - (nowMs - uiState.lastSendCompletedAt)) / 1000L).coerceAtLeast(0L)
-                } else 0L
-                val isInCooldown = cooldownSecondsRemaining > 0 && !isLocked
-
-                // Swipe to Force Send - hidden entirely when scenario is locked
-                if (!isLocked) {
-                    if (isInCooldown) {
-                        val mins = cooldownSecondsRemaining / 60
-                        val secs = cooldownSecondsRemaining % 60
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(80.dp)
-                                .clip(RoundedCornerShape(40.dp))
-                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = "Available in %02d:%02d".format(mins, secs),
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    } else {
-                        SwipeToConfirm(
-                            text = "Swipe to Force Send",
-                            onConfirm = {
-                                focusManager.clearFocus()
-                                viewModel.initiateManualSend()
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
-                }
-
+                if (!pinLaunch && showLaunch) launchArea()
             } // end Alert System Column
             } // end selectedTab == 0 else
 
@@ -639,13 +321,13 @@ fun MainScreen(viewModel: MainViewModel) {
                 visible = uiState.showUndoPopup,
                 enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
                 exit = slideOutVertically(targetOffsetY = { it }) + fadeOut(),
-                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 32.dp)
+                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp)
             ) {
                 Surface(
                     color = MaterialTheme.colorScheme.inverseSurface,
                     contentColor = MaterialTheme.colorScheme.inverseOnSurface,
-                    shape = RoundedCornerShape(24.dp),
-                    tonalElevation = 6.dp,
+                    shape = MaterialTheme.shapes.medium,
+                    shadowElevation = 6.dp,
                     modifier = Modifier.padding(horizontal = 16.dp)
                 ) {
                     Row(
@@ -654,16 +336,17 @@ fun MainScreen(viewModel: MainViewModel) {
                     ) {
                         TextButton(
                             onClick = { viewModel.onUndo() },
-                            contentPadding = PaddingValues(horizontal = 12.dp),
+                            modifier = Modifier.heightIn(min = 48.dp),
+                            contentPadding = PaddingValues(horizontal = 16.dp),
                             colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.inversePrimary)
                         ) {
                             Icon(Icons.AutoMirrored.Filled.Undo, contentDescription = null, modifier = Modifier.size(20.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("Undo", fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                            Text("Undo")
                         }
                         IconButton(
                             onClick = { viewModel.onUndoPopupDismissed() },
-                            modifier = Modifier.size(28.dp)
+                            modifier = Modifier.size(48.dp)
                         ) {
                             Icon(Icons.Default.Close, contentDescription = "Dismiss", modifier = Modifier.size(20.dp))
                         }
@@ -671,12 +354,6 @@ fun MainScreen(viewModel: MainViewModel) {
                 }
             }
 
-            // Hiding lasts only while retrying: a new send or the final result shows the popup again
-            var retryPopupHidden by rememberSaveable { mutableStateOf(false) }
-            LaunchedEffect(uiState.statusIndicators.retrying, uiState.isManualCountdownActive) {
-                if (!uiState.statusIndicators.retrying || uiState.isManualCountdownActive) retryPopupHidden = false
-            }
-            val showStatusPopup = uiState.isSending || uiState.isManualCountdownActive || uiState.showSuccessPopup
             if (showStatusPopup && retryPopupHidden) {
                 Button(
                     onClick = { retryPopupHidden = false },
@@ -684,9 +361,10 @@ fun MainScreen(viewModel: MainViewModel) {
                         .align(Alignment.BottomCenter)
                         .padding(16.dp)
                         .fillMaxWidth()
-                        .height(56.dp)
+                        .heightIn(min = 56.dp),
+                    shape = MaterialTheme.shapes.medium
                 ) {
-                    Text("Still retrying failed messages - show")
+                    Text("Still trying. Show")
                 }
             } else if (showStatusPopup) {
                 Box(modifier = Modifier.align(Alignment.BottomCenter)) {
@@ -758,9 +436,9 @@ fun MainScreen(viewModel: MainViewModel) {
             uiState.duplicateContactError?.let { error ->
                 AlertDialog(
                     onDismissRequest = { viewModel.dismissDuplicateError() },
-                    title = { Text("Contact Already Added", fontWeight = FontWeight.Bold) },
+                    title = { Text("Already added") },
                     text = {
-                        Text("Cannot add ${error.contactName}. They are already in:\nScenario: ${error.scenarioName}\nGroup: ${error.groupName}")
+                        Text("${error.contactName} is already in the group ${error.groupName}, in ${error.scenarioName}.")
                     },
                     confirmButton = {
                         Button(onClick = { viewModel.dismissDuplicateError() }) { Text("OK") }
@@ -769,31 +447,37 @@ fun MainScreen(viewModel: MainViewModel) {
             }
 
             scenarioToDelete?.let { ids ->
-                val favorites = uiState.scenarios.filter { it.id in ids && it.isFavorite }
+                val chosen = uiState.scenarios.filter { it.id in ids }
+                val starred = chosen.any { it.isFavorite }
                 AlertDialog(
                     onDismissRequest = { scenarioToDelete = null },
-                    title = { Text(if (favorites.isNotEmpty()) "Cannot Delete" else "Are you sure?") },
+                    title = {
+                        Text(
+                            when {
+                                starred -> "Starred scenarios are protected"
+                                chosen.size == 1 -> "Delete ${chosen[0].name}?"
+                                else -> "Delete ${chosen.size} scenarios?"
+                            }
+                        )
+                    },
                     text = {
-                        if (favorites.isNotEmpty()) {
-                            Text("Favorited scenarios cannot be deleted.")
-                        } else {
-                            Text("Do you really want to delete the selected scenario(s)?")
-                        }
+                        Text(
+                            if (starred) "Remove the star first."
+                            else "Deletes its people, messages and alert words."
+                        )
                     },
                     confirmButton = {
-                        if (favorites.isEmpty()) {
-                            TextButton(onClick = {
+                        if (starred) TextButton(onClick = { scenarioToDelete = null }) { Text("OK") }
+                        else TextButton(
+                            onClick = {
                                 viewModel.onDeleteScenarios(ids)
                                 scenarioToDelete = null
-                            }) { Text("Delete") }
-                        } else {
-                            TextButton(onClick = { scenarioToDelete = null }) { Text("OK") }
-                        }
+                            },
+                            colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
+                        ) { Text("Delete") }
                     },
                     dismissButton = {
-                        if (favorites.isEmpty()) {
-                            TextButton(onClick = { scenarioToDelete = null }) { Text("Cancel") }
-                        }
+                        if (!starred) TextButton(onClick = { scenarioToDelete = null }) { Text("Keep") }
                     }
                 )
             }
@@ -803,7 +487,7 @@ fun MainScreen(viewModel: MainViewModel) {
                     onDismiss = { viewModel.dismissManualSend() },
                     onConfirm = { captcha -> viewModel.onManualSendConfirmed(captcha) },
                     captcha = uiState.currentCaptcha,
-                    recipientCount = uiState.currentScenario.allRecipients().size
+                    recipientCount = remember(uiState.scenarios, uiState.currentScenario) { currentReach(uiState).people }
                 )
             }
 
@@ -841,38 +525,26 @@ fun MainScreen(viewModel: MainViewModel) {
         AlertDialog(
             onDismissRequest = { viewModel.dismissWhatsNew() },
             title = {
-                Text(
-                    "What's new in v${BuildConfig.VERSION_NAME}",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold
-                )
+                Text("What's new in version ${BuildConfig.VERSION_NAME}")
             },
             text = {
                 when (val body = uiState.whatsNewBody) {
                     null -> {
                         // Still loading from GitHub
                         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                            CircularProgressIndicator(modifier = androidx.compose.ui.Modifier.size(32.dp))
+                            CircularProgressIndicator(modifier = Modifier.size(32.dp))
                         }
                     }
-                    else -> {
-                        // Render each non-blank line from the GitHub release body
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            body.lines()
-                                .map { it.trim() }
-                                .filter { it.isNotBlank() }
-                                .forEach { line ->
-                                    Text(line, style = MaterialTheme.typography.bodyMedium)
-                                }
-                        }
+                    else -> Column(
+                        modifier = Modifier.verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        plainReleaseNotes(body).forEach { Text(it, style = MaterialTheme.typography.bodyMedium) }
                     }
                 }
             },
             confirmButton = {
-                Button(
-                    onClick = { viewModel.dismissWhatsNew() },
-                    enabled = uiState.whatsNewBody != null
-                ) {
+                Button(onClick = { viewModel.dismissWhatsNew() }) {
                     Text("Got it")
                 }
             }

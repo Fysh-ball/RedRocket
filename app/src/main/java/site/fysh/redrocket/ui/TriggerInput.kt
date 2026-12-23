@@ -1,35 +1,34 @@
 package site.fysh.redrocket.ui
 
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.text.TextRange
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import site.fysh.redrocket.util.FalseAlarmDetector
 import site.fysh.redrocket.model.BlockPhrase
+import site.fysh.redrocket.util.FalseAlarmDetector
 
 /** Preset trigger word categories with optional emoji icon. */
 data class TriggerPreset(
@@ -38,7 +37,8 @@ data class TriggerPreset(
     val icon: String = ""
 )
 
-@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
+/** What sets a scenario off: the words an alert must mention, the ones that cancel it, and the region both suit. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TriggerInput(
     keywordsString: String,
@@ -54,202 +54,70 @@ fun TriggerInput(
     val keywords = remember(keywordsString) {
         keywordsString.split(",").filter { it.isNotBlank() }.map { it.trim() }
     }
-    val currentPhraseTexts = remember(blockPhrases) { blockPhrases.map { it.phrase } }
     val effectiveRegion = userRegion.ifEmpty { detectedRegion }
-    val regionPreset = remember(effectiveRegion) { regionPresetFor(effectiveRegion) }
     var showPresetPicker by remember { mutableStateOf(false) }
     var showKeywordSheet by remember { mutableStateOf(false) }
     var showBlockPhraseSheet by remember { mutableStateOf(false) }
     var showBlockPhrasePresetPicker by remember { mutableStateOf(false) }
     var showRegionPicker by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    val colors = MaterialTheme.colorScheme
 
     Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-
-        // Region selector
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(48.dp),
-            shape = RoundedCornerShape(8.dp),
-            color = MaterialTheme.colorScheme.surfaceVariant,
-            onClick = { showRegionPicker = true }
+        FieldWithButton(
+            onOpen = { showKeywordSheet = true },
+            openLabel = "Type alert words",
+            buttonIcon = Icons.Default.Add,
+            buttonLabel = "Pick from common emergencies",
+            onButton = { showPresetPicker = true }
         ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(regionPreset.flag, fontSize = 16.sp)
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    regionPreset.displayName,
-                    style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.weight(1f)
-                )
-                if (userRegion.isEmpty()) {
-                    Text(
-                        "auto",
-                        fontSize = 13.sp,
-                        color = MaterialTheme.colorScheme.primary,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.padding(end = 8.dp)
-                    )
+            if (keywords.isEmpty()) FieldHint("For example: tornado")
+            else Chips {
+                keywords.forEach { keyword ->
+                    RemovableChip(keyword, colors.primaryContainer, colors.onPrimaryContainer, onRemove = {
+                        onKeywordsChange((keywords - keyword).joinToString(","))
+                    })
                 }
-                Text(
-                    regionPreset.dialCode,
-                    fontSize = 13.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
-                    modifier = Modifier.padding(end = 4.dp)
-                )
-                Icon(
-                    Icons.Default.ArrowDropDown,
-                    contentDescription = "Change region",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(24.dp)
-                )
-            }
-        }
-
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-
-        // Activation Keywords sub-section
-        SubSectionLabel("Activation Keywords")
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Surface(
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(vertical = 4.dp)
-                    .clickable { showKeywordSheet = true },
-                shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-            ) {
-                InputBoxContainer(modifier = Modifier.padding(8.dp)) {
-                    if (keywords.isEmpty()) {
-                        Text(
-                            "Tap to add trigger keywords...",
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp)
-                        )
-                    } else {
-                        FlowRow(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 6.dp, vertical = 8.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            keywords.forEach { keyword ->
-                                KeywordChip(keyword) {
-                                    val newList = keywords.toMutableList()
-                                    newList.remove(keyword)
-                                    onKeywordsChange(newList.joinToString(","))
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            Button(
-                onClick = { showPresetPicker = true },
-                modifier = Modifier.size(56.dp),
-                shape = RoundedCornerShape(12.dp),
-                contentPadding = PaddingValues(0.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
-            ) {
-                Icon(
-                    Icons.Default.Add,
-                    contentDescription = "Add trigger keywords",
-                    modifier = Modifier.size(28.dp)
-                )
             }
         }
 
         if (keywords.any { FalseAlarmDetector.isAmberAlert(it) }) {
             Text(
-                "AMBER / child abduction alerts are always blocked, so those keywords never send.",
+                "AMBER alerts are always ignored.",
                 style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.error
+                color = colors.error
             )
         }
 
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-
-        // Block Phrases sub-section
-        SubSectionLabel("Block Phrases")
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        Text(
+            "Unless it also says",
+            style = MaterialTheme.typography.titleMedium,
+            modifier = Modifier.padding(top = 4.dp).semantics { heading() }
+        )
+        FieldWithButton(
+            onOpen = { showBlockPhraseSheet = true },
+            openLabel = "Type a phrase to ignore",
+            buttonIcon = Icons.Default.Add,
+            buttonLabel = "Pick from common phrases",
+            onButton = { showBlockPhrasePresetPicker = true }
         ) {
-            Surface(
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(vertical = 4.dp)
-                    .clickable { showBlockPhraseSheet = true },
-                shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-            ) {
-                InputBoxContainer(modifier = Modifier.padding(8.dp)) {
-                    if (blockPhrases.isEmpty()) {
-                        Text(
-                            "Tap to add block phrases...",
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp)
-                        )
-                    } else {
-                        FlowRow(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 6.dp, vertical = 8.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            blockPhrases.forEach { bp ->
-                                BlockPhraseChip(bp.phrase) { onDeleteBlockPhrase(bp) }
-                            }
-                        }
-                    }
+            if (blockPhrases.isEmpty()) FieldHint("Optional. Test and AMBER alerts are already ignored.")
+            else Chips {
+                blockPhrases.forEach { bp ->
+                    RemovableChip(bp.phrase, colors.surfaceVariant, colors.onSurfaceVariant, onRemove = { onDeleteBlockPhrase(bp) })
                 }
-            }
-
-            Button(
-                onClick = { showBlockPhrasePresetPicker = true },
-                modifier = Modifier.size(56.dp),
-                shape = RoundedCornerShape(12.dp),
-                contentPadding = PaddingValues(0.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
-            ) {
-                Icon(
-                    Icons.Default.Add,
-                    contentDescription = "Add block phrase presets",
-                    modifier = Modifier.size(28.dp)
-                )
             }
         }
+
+        RegionRow(regionPresetFor(effectiveRegion), isAutomatic = userRegion.isEmpty()) { showRegionPicker = true }
     }
 
-    // Keyword add sheet
     if (showKeywordSheet) {
-        KeywordAddSheet(
-            title = "Add Keyword",
-            placeholder = "e.g. earthquake warning",
-            onAdd = { word ->
-                if (word.isNotBlank()) {
-                    val combined = (keywords + listOf(word.trim())).distinct().joinToString(",")
-                    onKeywordsChange(combined)
-                }
-            },
+        WordSheet(
+            title = "Alert words",
+            placeholder = "For example: earthquake warning",
+            // One call for the lot: separate calls would each start from the same old list and keep only the last word
+            onAdd = { words -> onKeywordsChange((keywords + words).distinct().joinToString(",")) },
             onDismiss = {
                 showKeywordSheet = false
                 onSheetDismissed()
@@ -257,394 +125,314 @@ fun TriggerInput(
         )
     }
 
-    // Block phrase add sheet
     if (showBlockPhraseSheet) {
-        KeywordAddSheet(
-            title = "Add Block Phrase",
-            placeholder = "e.g. this is a test",
-            onAdd = { phrase ->
-                if (phrase.isNotBlank()) onAddBlockPhrase(phrase.trim())
-            },
+        WordSheet(
+            title = "Phrases to ignore",
+            placeholder = "For example: this is a drill",
+            onAdd = { phrases -> phrases.forEach(onAddBlockPhrase) },
             onDismiss = { showBlockPhraseSheet = false }
         )
     }
 
-    // Block phrase preset picker
     if (showBlockPhrasePresetPicker) {
         BlockPhrasePresetPicker(
             regionCode = effectiveRegion,
-            currentPhrases = currentPhraseTexts,
-            onAddPhrase = { onAddBlockPhrase(it) },
-            onRemovePhrase = { phrase -> blockPhrases.find { it.phrase == phrase }?.let { onDeleteBlockPhrase(it) } },
+            currentPhrases = blockPhrases.map { it.phrase },
+            onAddPhrase = onAddBlockPhrase,
+            onRemovePhrase = { phrase -> blockPhrases.find { it.phrase == phrase }?.let(onDeleteBlockPhrase) },
             onDismiss = { showBlockPhrasePresetPicker = false }
         )
     }
 
-    // Region picker dialog
     if (showRegionPicker) {
-        RegionPickerDialog(
-            currentCode = effectiveRegion,
-            detectedCode = detectedRegion,
-            onSelect = { region ->
-                onSetRegion(region.countryCode)
-                showRegionPicker = false
-            },
+        RegionSheet(
+            userRegion = userRegion,
+            detectedRegion = detectedRegion,
+            onSelect = onSetRegion,
             onDismiss = { showRegionPicker = false }
         )
     }
 
-    // Keyword preset picker dialog
     if (showPresetPicker) {
-        PresetPickerDialog(
-            currentKeywords = keywords,
-            regionCode = effectiveRegion,
-            onAddPreset = { preset ->
-                val combined = (keywords + preset.keywords).distinct().joinToString(",")
-                onKeywordsChange(combined)
-            },
-            onRemovePreset = { preset ->
-                val combined = keywords.filter { it !in preset.keywords }.joinToString(",")
-                onKeywordsChange(combined)
-            },
-            onDismiss = {
-                showPresetPicker = false
-                scope.launch {
-                    delay(600)
-                    onSheetDismissed()
-                }
+        val presets = remember(effectiveRegion) { localizedTriggerPresets(effectiveRegion) }
+        ListSheet("Common emergencies", onDismiss = {
+            showPresetPicker = false
+            scope.launch {
+                delay(600)
+                onSheetDismissed()
             }
-        )
+        }) {
+            items(presets, key = { it.name }) { preset ->
+                val added = preset.keywords.all { it in keywords }
+                ToggleRow(
+                    title = preset.name,
+                    detail = preset.keywords.joinToString(", "),
+                    leading = preset.icon,
+                    checked = added,
+                    onToggle = {
+                        val next = if (added) keywords.filter { it !in preset.keywords } else (keywords + preset.keywords).distinct()
+                        onKeywordsChange(next.joinToString(","))
+                    }
+                )
+            }
+        }
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun SubSectionLabel(text: String) {
-    Text(
-        text,
-        style = MaterialTheme.typography.labelMedium,
-        fontWeight = FontWeight.Bold,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        letterSpacing = 0.5.sp
-    )
+internal fun Chips(content: @Composable () -> Unit) {
+    FlowRow(
+        modifier = Modifier.fillMaxWidth().padding(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) { content() }
 }
 
+@Composable
+private fun RegionRow(region: RegionPreset, isAutomatic: Boolean, onClick: () -> Unit) {
+    Surface(
+        onClick = onClick,
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier.heightIn(min = 48.dp).padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(region.flag, style = MaterialTheme.typography.bodyLarge)
+            Text(
+                if (isAutomatic) "${region.displayName} (automatic)" else region.displayName,
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.weight(1f)
+            )
+            Icon(Icons.Default.ArrowDropDown, contentDescription = "Change region")
+        }
+    }
+}
+
+/**
+ * Adds words one after another: a comma or the keyboard's Done adds one and stays open, the button adds and closes.
+ * Swiping the sheet away adds what was typed; Cancel drops it.
+ */
+@Composable
+private fun WordSheet(title: String, placeholder: String, onAdd: (List<String>) -> Unit, onDismiss: () -> Unit) {
+    var text by remember { mutableStateOf("") }
+    var justAdded by remember { mutableStateOf(emptyList<String>()) }
+    val focusRequester = remember { FocusRequester() }
+    fun add(words: List<String>) {
+        val clean = words.map { it.trim() }.filter { it.isNotEmpty() }
+        if (clean.isNotEmpty()) {
+            onAdd(clean)
+            justAdded = justAdded + clean
+        }
+    }
+
+    InputSheet(title, onDismiss, focusRequester, onSwipeAway = { add(listOf(text)) }) { close ->
+        OutlinedTextField(
+            value = text,
+            onValueChange = { new ->
+                val parts = new.split(",")
+                add(parts.dropLast(1))
+                text = if (parts.size > 1) parts.last().trimStart() else new
+            },
+            modifier = Modifier.fillMaxWidth().focusRequester(focusRequester),
+            singleLine = true,
+            shape = MaterialTheme.shapes.medium,
+            placeholder = { Text(placeholder) },
+            supportingText = {
+                Text(
+                    if (justAdded.isEmpty()) "Separate with commas" else "Added ${justAdded.joinToString(", ")}",
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            },
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = { add(listOf(text)); text = "" })
+        )
+        SheetButtons("Done", onConfirm = { add(listOf(text)); text = ""; close() }, onCancel = close)
+    }
+}
+
+/** A bottom sheet holding one scrolling list and a Done button. [header] stays put above the list. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun KeywordAddSheet(
+internal fun ListSheet(
     title: String,
-    placeholder: String,
-    onAdd: (String) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    header: @Composable ColumnScope.() -> Unit = {},
+    list: LazyListScope.() -> Unit
 ) {
-    var textFieldValue by remember { mutableStateOf(TextFieldValue("", TextRange(0))) }
-    val focusRequester = remember { FocusRequester() }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-
+    val scope = rememberCoroutineScope()
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+        shape = RoundedTopSheet,
         containerColor = MaterialTheme.colorScheme.surface,
         tonalElevation = 0.dp
     ) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp)
-                .imePadding()
-                .padding(bottom = 16.dp)
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    title,
+                    style = MaterialTheme.typography.titleLarge,
+                    modifier = Modifier.weight(1f).semantics { heading() }
+                )
+                TextButton(
+                    onClick = { scope.launch { sheetState.hide() }.invokeOnCompletion { onDismiss() } },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) { Text("Done") }
+            }
+            header()
+            LazyColumn(
+                modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                content = list
+            )
+        }
+    }
+}
+
+/** A row that is either in or out of the user's list; tapping flips it. */
+@Composable
+internal fun ToggleRow(
+    title: String,
+    checked: Boolean,
+    onToggle: () -> Unit,
+    detail: String = "",
+    leading: String = ""
+) {
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        onClick = onToggle,
+        shape = MaterialTheme.shapes.medium,
+        color = if (checked) colors.primaryContainer else colors.surface,
+        contentColor = if (checked) colors.onPrimaryContainer else colors.onSurface,
+        modifier = Modifier.fillMaxWidth().semantics {
+            role = Role.Checkbox
+            stateDescription = if (checked) "Added" else "Not added"
+        }
+    ) {
+        Row(
+            modifier = Modifier.heightIn(min = 52.dp).padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            if (leading.isNotEmpty()) Text(leading, style = MaterialTheme.typography.titleLarge)
+            Column(modifier = Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.bodyLarge)
+                if (detail.isNotEmpty()) {
+                    Text(
+                        detail,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (checked) colors.onPrimaryContainer else colors.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            if (checked) Icon(Icons.Default.Check, contentDescription = null)
+            else Icon(Icons.Default.Add, contentDescription = null, tint = colors.primary)
+        }
+    }
+}
+
+/** The region decides which preset words are offered and how local phone numbers are read. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun RegionSheet(userRegion: String, detectedRegion: String, onSelect: (String) -> Unit, onDismiss: () -> Unit) {
+    var query by remember { mutableStateOf("") }
+    val matches = remember(query) {
+        REGION_PRESETS.filter {
+            it.displayName.contains(query.trim(), ignoreCase = true) || it.countryCode.equals(query.trim(), ignoreCase = true)
+        }
+    }
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val scope = rememberCoroutineScope()
+    val pick = { code: String ->
+        onSelect(code)
+        scope.launch { sheetState.hide() }.invokeOnCompletion { onDismiss() }
+        Unit
+    }
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        shape = RoundedTopSheet,
+        containerColor = MaterialTheme.colorScheme.surface,
+        tonalElevation = 0.dp
+    ) {
+        // A fixed height, so the sheet doesn't jump while a search narrows the list
+        Column(
+            modifier = Modifier.fillMaxWidth().fillMaxHeight(0.9f).padding(horizontal = 16.dp).imePadding(),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text("Where are you?", style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
             Text(
-                title,
-                fontWeight = FontWeight.Bold,
-                fontSize = 17.sp,
-                modifier = Modifier.padding(bottom = 12.dp)
+                "Sets alert words and phone number format.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             OutlinedTextField(
-                value = textFieldValue,
-                onValueChange = { newValue ->
-                    if (newValue.text.contains(",")) {
-                        val parts = newValue.text.split(",").map { it.trim() }.filter { it.isNotBlank() }
-                        val endsWithComma = newValue.text.endsWith(",")
-                        if (parts.isEmpty()) {
-                            textFieldValue = TextFieldValue("", TextRange(0))
-                        } else {
-                            val toAdd = if (endsWithComma) parts else parts.dropLast(1)
-                            toAdd.forEach { onAdd(it) }
-                            val remaining = if (endsWithComma) "" else parts.last()
-                            textFieldValue = TextFieldValue(remaining, TextRange(remaining.length))
-                        }
-                    } else {
-                        textFieldValue = newValue
-                    }
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .focusRequester(focusRequester),
-                singleLine = true,
-                shape = RoundedCornerShape(12.dp),
-                placeholder = { Text(placeholder) },
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                keyboardActions = KeyboardActions(onDone = {
-                    val word = textFieldValue.text.trim()
-                    if (word.isNotBlank()) {
-                        onAdd(word)
-                        textFieldValue = TextFieldValue("", TextRange(0))
-                    }
-                }),
-                colors = OutlinedTextFieldDefaults.colors(
-                    unfocusedContainerColor = MaterialTheme.colorScheme.surface,
-                    focusedContainerColor = MaterialTheme.colorScheme.surface
-                )
-            )
-            Spacer(Modifier.height(12.dp))
-            Row(
+                value = query,
+                onValueChange = { query = it },
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End
-            ) {
-                TextButton(onClick = onDismiss) { Text("Cancel") }
-                Spacer(Modifier.width(8.dp))
-                Button(
-                    onClick = {
-                        val word = textFieldValue.text.trim()
-                        if (word.isNotBlank()) onAdd(word)
-                        onDismiss()
-                    },
-                    shape = RoundedCornerShape(12.dp)
-                ) {
-                    Text("Done", fontWeight = FontWeight.Bold)
+                placeholder = { Text("Search countries") },
+                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                singleLine = true,
+                shape = MaterialTheme.shapes.medium
+            )
+            LazyColumn(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (query.isBlank()) {
+                    item(key = "auto") {
+                        val detected = regionPresetFor(detectedRegion)
+                        RegionChoice(detected.flag, "Automatic", "Now ${detected.displayName}", userRegion.isEmpty()) { pick("") }
+                    }
                 }
-            }
-        }
-    }
-
-    LaunchedEffect(Unit) {
-        delay(200)
-        focusRequester.requestFocus()
-    }
-}
-
-@Composable
-private fun PresetPickerDialog(
-    currentKeywords: List<String>,
-    regionCode: String,
-    onAddPreset: (TriggerPreset) -> Unit,
-    onRemovePreset: (TriggerPreset) -> Unit,
-    onDismiss: () -> Unit
-) {
-    val presets = remember(regionCode) { localizedTriggerPresets(regionCode) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Trigger Presets", fontWeight = FontWeight.Bold) },
-        text = {
-            LazyColumn(
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier.heightIn(max = 400.dp)
-            ) {
-                items(presets, key = { it.name }) { preset ->
-                    val alreadyAdded = preset.keywords.all { it in currentKeywords }
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(10.dp),
-                        color = if (alreadyAdded) MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
-                                else MaterialTheme.colorScheme.surfaceVariant,
-                        onClick = { if (alreadyAdded) onRemovePreset(preset) else onAddPreset(preset) }
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            if (preset.icon.isNotEmpty()) {
-                                Text(preset.icon, fontSize = 22.sp)
-                            }
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    preset.name,
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontSize = 15.sp,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Text(
-                                    preset.keywords.joinToString(", "),
-                                    fontSize = 13.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 2
-                                )
-                            }
-                            if (alreadyAdded) {
-                                Icon(
-                                    Icons.Default.Close,
-                                    contentDescription = "Remove ${preset.name}",
-                                    tint = MaterialTheme.colorScheme.error,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        }
+                items(matches, key = { it.countryCode }) { region ->
+                    RegionChoice(region.flag, region.displayName, region.dialCode, region.countryCode == userRegion) { pick(region.countryCode) }
+                }
+                if (matches.isEmpty()) {
+                    item(key = "none") {
+                        Text(
+                            "Not listed. Pick one with the same language.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(vertical = 16.dp)
+                        )
                     }
                 }
             }
-        },
-        confirmButton = {
-            Button(onClick = onDismiss, shape = RoundedCornerShape(12.dp)) {
-                Text("Done")
-            }
-        },
-        shape = RoundedCornerShape(16.dp)
-    )
-}
-
-@Composable
-private fun RegionPickerDialog(
-    currentCode: String,
-    detectedCode: String,
-    onSelect: (RegionPreset) -> Unit,
-    onDismiss: () -> Unit
-) {
-    var query by remember { mutableStateOf("") }
-    val filteredRegions = remember(query) {
-        if (query.isBlank()) REGION_PRESETS
-        else REGION_PRESETS.filter {
-            it.displayName.contains(query, ignoreCase = true) ||
-            it.countryCode.contains(query, ignoreCase = true)
-        }
-    }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Select Region", fontWeight = FontWeight.Bold) },
-        text = {
-            Column {
-                OutlinedTextField(
-                    value = query,
-                    onValueChange = { query = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    placeholder = { Text("Search regions...") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(10.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        unfocusedContainerColor = MaterialTheme.colorScheme.surface,
-                        focusedContainerColor = MaterialTheme.colorScheme.surface
-                    )
-                )
-                Spacer(Modifier.height(8.dp))
-                LazyColumn(
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                    modifier = Modifier.heightIn(max = 360.dp)
-                ) {
-                    items(filteredRegions, key = { it.countryCode }) { region ->
-                        val isSelected = region.countryCode == currentCode
-                        val isDetected = region.countryCode == detectedCode
-                        Surface(
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(8.dp),
-                            color = if (isSelected)
-                                MaterialTheme.colorScheme.primaryContainer
-                            else
-                                MaterialTheme.colorScheme.surfaceVariant,
-                            onClick = { onSelect(region) }
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Text(region.flag, fontSize = 18.sp)
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        region.displayName,
-                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                                        fontSize = 15.sp,
-                                        color = if (isSelected)
-                                            MaterialTheme.colorScheme.onPrimaryContainer
-                                        else
-                                            MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    if (isDetected) {
-                                        Text(
-                                            "Auto-detected",
-                                            fontSize = 13.sp,
-                                            color = MaterialTheme.colorScheme.primary,
-                                            fontWeight = FontWeight.SemiBold
-                                        )
-                                    }
-                                }
-                                Text(
-                                    region.dialCode,
-                                    fontSize = 14.sp,
-                                    color = if (isSelected)
-                                        MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.7f)
-                                    else
-                                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
-        },
-        shape = RoundedCornerShape(16.dp)
-    )
-}
-
-@Composable
-fun KeywordChip(keyword: String, onRemove: () -> Unit) {
-    Surface(
-        color = MaterialTheme.colorScheme.primaryContainer,
-        shape = RoundedCornerShape(20.dp),
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(start = 10.dp, end = 4.dp, top = 4.dp, bottom = 4.dp)
-        ) {
-            Text(
-                text = keyword,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                modifier = Modifier.weight(1f, fill = false)
-            )
-            Icon(
-                Icons.Default.Close,
-                contentDescription = "Remove $keyword",
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(CircleShape)
-                    .clickable { onRemove() }
-                    .padding(12.dp),
-                tint = MaterialTheme.colorScheme.onPrimaryContainer
-            )
         }
     }
 }
 
 @Composable
-private fun BlockPhraseChip(phrase: String, onRemove: () -> Unit) {
+private fun RegionChoice(flag: String, name: String, detail: String, isSelected: Boolean, onClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
     Surface(
-        color = MaterialTheme.colorScheme.errorContainer,
-        shape = RoundedCornerShape(20.dp),
+        selected = isSelected,
+        onClick = onClick,
+        shape = MaterialTheme.shapes.medium,
+        color = if (isSelected) colors.primaryContainer else colors.surface,
+        contentColor = if (isSelected) colors.onPrimaryContainer else colors.onSurface,
+        modifier = Modifier.fillMaxWidth()
     ) {
         Row(
+            modifier = Modifier.heightIn(min = 52.dp).padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(start = 10.dp, end = 4.dp, top = 4.dp, bottom = 4.dp)
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Text(
-                text = phrase,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onErrorContainer,
-                modifier = Modifier.weight(1f, fill = false)
-            )
-            Icon(
-                Icons.Default.Close,
-                contentDescription = "Remove $phrase",
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(CircleShape)
-                    .clickable { onRemove() }
-                    .padding(12.dp),
-                tint = MaterialTheme.colorScheme.onErrorContainer
-            )
+            Text(flag, style = MaterialTheme.typography.titleLarge)
+            Text(name, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+            Text(detail, style = MaterialTheme.typography.bodySmall)
+            if (isSelected) Icon(Icons.Default.Check, contentDescription = null)
         }
     }
 }

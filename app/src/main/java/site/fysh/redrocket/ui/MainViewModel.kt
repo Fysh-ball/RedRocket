@@ -976,7 +976,7 @@ class MainViewModel(
     fun onManualSendConfirmed(captchaInput: String) {
         viewModelScope.launch {
             if (!manualGuard.verifyCaptcha(captchaInput)) {
-                _uiState.update { it.copy(errorMessage = "Invalid Captcha") }
+                _uiState.update { it.copy(errorMessage = "That code didn't match. Please try again.") }
                 return@launch
             }
             executeSend()

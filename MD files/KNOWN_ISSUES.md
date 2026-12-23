@@ -23,6 +23,23 @@ Tracks known bugs, edge cases, and unresolved issues.
 
 ## FIXED ISSUES (pending stable confirmation)
 
+- **[HIGH] ResponseDashboard.kt - said it was monitoring for alerts while alert access was off** → shows the real state
+- **[HIGH] SwipeToConfirm.kt - in right-to-left languages the send thumb moved against the finger** → always slides left to right
+- **[HIGH] FirstLaunchScreen.kt - after a permission was refused twice, its button did nothing and setup was stuck** → opens the app's settings
+- **[MEDIUM] TriggerInput.kt - pasting a list of alert words separated by commas kept only the last one** → all are added
+- **[MEDIUM] SendDialogs.kt - the code dialog counted only the open scenario's people, though every unlocked scenario is sent** → counts everyone
+- **[MEDIUM] StatusPopup.kt - offered "Dismiss" while the last texts were still going out** → waits for them
+- **[MEDIUM] EmergencySendingService.kt - the notification counted failed texts as completed** → counts sent texts
+- **[MEDIUM] RecipientsInput.kt - the contacts button did nothing once Android stopped asking for access** → opens the app's settings
+- **[MEDIUM] SettingsDialog.kt - "Add nearby events" didn't say that it sends the location to a server** → says so
+- **[MEDIUM] SettingsDialog.kt - the keyboard's Send button skipped the number check on a test text** → checked too
+- **[MEDIUM] MainScreen.kt / TutorialOverlay.kt - tutorial step 4 highlighted something off screen, and cards could be cut off** → each step scrolls into view
+- **[LOW] ResponseDashboard.kt - Clear buttons deleted at once** → ask first
+- **[LOW] TriggerInput.kt - no way back to the automatic region** → added
+- **[LOW] SettingsDialog.kt / MainScreen.kt - links and file pickers crashed on phones without an app for them** → shows a message
+- **[LOW] MainActivity.kt - status bar icons followed the phone's theme, not the app's** → follow the app
+- **[LOW] FirstLaunchScreen.kt - checked permissions every second** → checks when the user comes back
+
 - **[HIGH] EmergencyApp.kt / SmsResponseReceiver.kt - with two SIMs and none chosen for texts, Android can refuse texts sent in the background** → `getSmsManager()` uses the SIM chosen for data or calls; the automatic reply now uses it too
 - **[HIGH] EmergencyApp.kt / BootReceiver.kt / MainActivity.kt - messages still unsent when the phone rebooted, or the app crashed or was updated, stayed unsent until the next send** → `resumeUnsent()` continues them when the phone starts, after an app update and when the app is opened. Messages more than 4 hours old are not sent, and a notification says so
 - **[HIGH] SmsResponseReceiver.kt / SmsSender.kt - replies to a text that only went out after hours of retrying were ignored, because the listening window counted from the start of the send** → each delivered text restarts the window (`extendListening`)

@@ -41,48 +41,48 @@ data class DeviceReadiness(
 object ReadinessCheck {
 
     private const val RESTRICTED_HINT =
-        " If Android calls this a restricted setting: open App info, tap the three dots, then \"Allow restricted settings\"."
+        " Blocked? Open App info, tap the three dots, then \"Allow restricted settings\"."
 
     fun evaluate(device: DeviceReadiness, scenarios: List<Scenario>, debugMode: Boolean): List<ReadinessItem> {
         val hint = if (device.mayHaveRestrictedSettings) RESTRICTED_HINT else ""
         return buildList {
             if (debugMode) add(
                 ReadinessItem("Debug mode", ReadinessLevel.NOT_READY,
-                    "Debug mode is on, so no real texts are sent. Turn it off in Settings.", ReadinessFix.APP_SETTINGS)
+                    "No real texts are sent.", ReadinessFix.APP_SETTINGS)
             )
             add(
-                if (device.alertAccess) ReadinessItem("Alert detection", ReadinessLevel.OK, "Red Rocket can see emergency alerts.")
+                if (device.alertAccess) ReadinessItem("Alert detection", ReadinessLevel.OK, "")
                 else ReadinessItem("Alert detection", ReadinessLevel.NOT_READY,
-                    "Red Rocket can't see emergency alerts. Turn on Notification Access.$hint", ReadinessFix.ALERT_ACCESS)
+                    "Notification access is off.$hint", ReadinessFix.ALERT_ACCESS)
             )
-            add(smsItem(device, hint))
+            // The hint is long, so it is shown once
+            add(smsItem(device, if (device.alertAccess) hint else ""))
             add(simItem(device))
             add(scenarioItem(scenarios))
             add(
-                if (device.batteryExempt) ReadinessItem("Battery", ReadinessLevel.OK, "Red Rocket may send while the phone is locked or idle.")
+                if (device.batteryExempt) ReadinessItem("Battery", ReadinessLevel.OK, "")
                 else ReadinessItem("Battery", ReadinessLevel.NOT_READY,
-                    "Battery optimization can stop texts while the phone is locked, and after a restart.", ReadinessFix.BATTERY)
+                    "Android may stop texts while the phone is locked.", ReadinessFix.BATTERY)
             )
             add(
-                if (!device.pausedIfUnused) ReadinessItem("Unused app limits", ReadinessLevel.OK, "Android keeps Red Rocket's permissions.")
+                if (!device.pausedIfUnused) ReadinessItem("Unused app limits", ReadinessLevel.OK, "")
                 else ReadinessItem("Unused app limits", ReadinessLevel.CHECK,
-                    "Android can remove Red Rocket's permissions if you don't open it for a few months. " +
-                        "In App info, turn off the setting for unused apps.", ReadinessFix.APP_INFO)
+                    "Android may remove permissions. In App info, turn off the setting for unused apps.", ReadinessFix.APP_INFO)
             )
             add(
-                if (device.notificationsOn) ReadinessItem("Notifications", ReadinessLevel.OK, "Red Rocket can tell you when texts fail or replies arrive.")
+                if (device.notificationsOn) ReadinessItem("Notifications", ReadinessLevel.OK, "")
                 else ReadinessItem("Notifications", ReadinessLevel.CHECK,
-                    "You won't be told if texts fail to send or an urgent reply arrives.", ReadinessFix.NOTIFICATIONS)
+                    "You won't hear about failed texts or urgent replies.", ReadinessFix.NOTIFICATIONS)
             )
         }
     }
 
     private fun smsItem(device: DeviceReadiness, hint: String) = when {
         !device.canSendSms -> ReadinessItem("Text messages", ReadinessLevel.NOT_READY,
-            "Red Rocket isn't allowed to send texts.$hint", ReadinessFix.SMS_PERMISSION)
+            "Not allowed to send texts.$hint", ReadinessFix.SMS_PERMISSION)
         !device.canReceiveSms -> ReadinessItem("Text messages", ReadinessLevel.CHECK,
-            "Texts can be sent, but replies from your contacts won't show up.$hint", ReadinessFix.SMS_PERMISSION)
-        else -> ReadinessItem("Text messages", ReadinessLevel.OK, "Red Rocket can send texts and read replies.")
+            "Replies won't show up.$hint", ReadinessFix.SMS_PERMISSION)
+        else -> ReadinessItem("Text messages", ReadinessLevel.OK, "")
     }
 
     private fun simItem(device: DeviceReadiness): ReadinessItem {
@@ -91,14 +91,13 @@ object ReadinessCheck {
         return when {
             device.sim == SimStatus.UNSUPPORTED -> notReady("This device can't send texts.")
             // Before the SIM state: some phones switch the SIM off in airplane mode
-            device.airplaneMode -> notReady("Airplane mode is on, so texts may not go out.", ReadinessFix.AIRPLANE_MODE)
-            device.sim == SimStatus.MISSING -> notReady("No SIM card found. Texts need one.")
-            device.sim == SimStatus.LOCKED -> notReady("The SIM card is locked. Unlock it with its PIN.")
-            device.sim == SimStatus.NOT_READY -> notReady("The SIM card isn't working yet. Wait a moment, then tap Check again.")
+            device.airplaneMode -> notReady("Airplane mode is on.", ReadinessFix.AIRPLANE_MODE)
+            device.sim == SimStatus.MISSING -> notReady("No SIM card found.")
+            device.sim == SimStatus.LOCKED -> notReady("Locked. Enter its PIN.")
+            device.sim == SimStatus.NOT_READY -> notReady("Not working yet. Wait, then check again.")
             device.noDefaultSmsSim -> ReadinessItem("SIM card", ReadinessLevel.CHECK,
-                "You have two SIMs and haven't chosen one for texts. Red Rocket will pick one. " +
-                    "Choose a SIM for texts in your phone's SIM settings to decide yourself.", ReadinessFix.SIM_SETTINGS)
-            else -> ReadinessItem("SIM card", ReadinessLevel.OK, "The SIM card is working.")
+                "Two SIMs, none chosen for texts.", ReadinessFix.SIM_SETTINGS)
+            else -> ReadinessItem("SIM card", ReadinessLevel.OK, "")
         }
     }
 
@@ -112,10 +111,9 @@ object ReadinessCheck {
         val sendable = complete.filter { !it.isLocked }
 
         if (complete.isEmpty()) return item(ReadinessLevel.NOT_READY,
-            "No scenario is finished. Add at least one contact with a valid number, and a message.")
+            "Add a contact with a valid number, and a message.")
         if (sendable.isEmpty()) return item(ReadinessLevel.NOT_READY,
-            "${quoted(complete.map { it.name })} can't send because ${if (complete.size == 1) "it is" else "they are"} locked. " +
-                "Reset the lock to be ready for the next alert.")
+            "Locked, so won't send: ${quoted(complete.map { it.name })}.")
 
         val problems = buildList {
             val locked = complete - sendable.toSet()
@@ -125,19 +123,13 @@ object ReadinessCheck {
             }
             if (noMessage.isNotEmpty()) add("Contacts but no message: ${quoted(noMessage)}.")
             val badNumbers = scenarios.flatMap { it.allRecipients() }.filter { !it.isValid() }.map { it.name }.distinct()
-            if (badNumbers.isNotEmpty()) add("Phone number can't be used: ${quoted(badNumbers)}.")
+            if (badNumbers.isNotEmpty()) add("Bad phone number: ${quoted(badNumbers)}.")
         }
         if (problems.isNotEmpty()) return item(ReadinessLevel.CHECK, problems.joinToString(" "))
 
         val contacts = sendable.flatMap { it.reachable() }.distinctBy { it.getNormalizedNumber() }.size
         return ReadinessItem("Contacts and messages", ReadinessLevel.OK,
-            "${count(contacts, "contact")} in ${count(sendable.size, "scenario")} ready to text.")
-    }
-
-    /** [summary] in a few characters, for the button next to the Alert System title. */
-    fun shortSummary(items: List<ReadinessItem>): String = when (val worst = worst(items)) {
-        ReadinessLevel.OK -> "Ready"
-        else -> "${items.count { it.level == worst }} to ${if (worst == ReadinessLevel.NOT_READY) "fix" else "check"}"
+            "${count(contacts, "contact")} in ${count(sendable.size, "scenario")}")
     }
 
     /** The headline for the whole check. */

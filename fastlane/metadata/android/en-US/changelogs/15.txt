@@ -1,0 +1,7 @@
+Simpler screens with far less text, a readiness check, and a Call button for every contact.
+
+Sending: unsent texts continue after a restart, and retries last 4 hours. Fixed cases where texts were not sent or were sent twice.
+
+Replies: "help" always gets through, and "I don't need help" no longer counts as urgent.
+
+Alerts: AMBER and test alerts are ignored. Test alerts can be turned on in Settings.

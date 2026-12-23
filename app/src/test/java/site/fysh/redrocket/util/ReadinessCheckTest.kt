@@ -33,7 +33,7 @@ class ReadinessCheckTest {
         val items = check()
         assertTrue(items.all { it.level == ReadinessLevel.OK && it.fix == ReadinessFix.NONE })
         assertEquals("Ready", ReadinessCheck.summary(items))
-        assertEquals("2 contacts in 1 scenario ready to text.", items.single { it.title == "Contacts and messages" }.detail)
+        assertEquals("2 contacts in 1 scenario", items.single { it.title == "Contacts and messages" }.detail)
     }
 
     @Test
@@ -96,7 +96,7 @@ class ReadinessCheckTest {
         val locked = home.copy(id = "x", name = "Work", isLocked = true)
         val all = check(scenarios = listOf(locked)).problem()
         assertEquals(ReadinessLevel.NOT_READY, all.level)
-        assertTrue(all.detail.startsWith("\"Work\" can't send because it is locked."))
+        assertEquals("Locked, so won't send: \"Work\".", all.detail)
 
         val some = check(scenarios = listOf(home, locked)).problem()
         assertEquals(ReadinessLevel.CHECK, some.level)
@@ -112,7 +112,7 @@ class ReadinessCheckTest {
         )
         val item = check(scenarios = listOf(mixed)).problem()
         assertEquals(ReadinessLevel.CHECK, item.level)
-        assertEquals("Contacts but no message: \"Home - Friends\". Phone number can't be used: \"Cat\".", item.detail)
+        assertEquals("Contacts but no message: \"Home - Friends\". Bad phone number: \"Cat\".", item.detail)
     }
 
     @Test

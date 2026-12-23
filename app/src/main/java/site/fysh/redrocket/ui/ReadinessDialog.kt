@@ -13,7 +13,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
@@ -21,16 +20,15 @@ import androidx.compose.material.icons.filled.Error
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalWindowInfo
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.core.app.ActivityCompat
+import site.fysh.redrocket.ui.theme.SafeGreen
 import site.fysh.redrocket.util.DeviceReadiness
 import site.fysh.redrocket.util.ReadinessCheck
 import site.fysh.redrocket.util.ReadinessFix
@@ -38,15 +36,15 @@ import site.fysh.redrocket.util.ReadinessItem
 import site.fysh.redrocket.util.ReadinessLevel
 import site.fysh.redrocket.utils.ReadinessReader
 
-private fun ReadinessLevel.icon(): ImageVector = when (this) {
+internal fun ReadinessLevel.icon(): ImageVector = when (this) {
     ReadinessLevel.OK -> Icons.Default.CheckCircle
     ReadinessLevel.CHECK -> Icons.Default.Warning
     ReadinessLevel.NOT_READY -> Icons.Default.Error
 }
 
 @Composable
-private fun ReadinessLevel.color(): Color = when (this) {
-    ReadinessLevel.OK -> MaterialTheme.colorScheme.primary
+internal fun ReadinessLevel.color(): Color = when (this) {
+    ReadinessLevel.OK -> SafeGreen
     ReadinessLevel.CHECK -> MaterialTheme.colorScheme.onSurfaceVariant
     ReadinessLevel.NOT_READY -> MaterialTheme.colorScheme.error
 }
@@ -69,20 +67,6 @@ fun rememberReadiness(uiState: MainUiState, refresh: Int = 0): List<ReadinessIte
     }
 }
 
-/** Always visible next to the Alert System title; opens the readiness check. */
-@Composable
-fun ReadinessChip(uiState: MainUiState, onClick: () -> Unit) {
-    val items = rememberReadiness(uiState)
-    val worst = ReadinessCheck.worst(items)
-    AssistChip(
-        onClick = onClick,
-        label = { Text(ReadinessCheck.shortSummary(items), fontWeight = FontWeight.Bold, maxLines = 1) },
-        leadingIcon = {
-            Icon(worst.icon(), contentDescription = "Readiness check", tint = worst.color(), modifier = Modifier.size(18.dp))
-        }
-    )
-}
-
 @Composable
 fun ReadinessDialog(uiState: MainUiState, onOpenSettings: () -> Unit, onDismiss: () -> Unit) {
     Dialog(onDismissRequest = onDismiss) {
@@ -101,22 +85,20 @@ fun ReadinessDialog(uiState: MainUiState, onOpenSettings: () -> Unit, onDismiss:
         }
 
         Surface(
-            shape = RoundedCornerShape(24.dp),
+            shape = MaterialTheme.shapes.extraLarge,
             color = MaterialTheme.colorScheme.surface,
             tonalElevation = 8.dp,
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(modifier = Modifier.padding(20.dp)) {
                 Text(
-                    "Readiness Check",
+                    "Ready to send?",
                     style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
                     ReadinessCheck.summary(items),
-                    style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.titleMedium,
                     color = ReadinessCheck.worst(items).color()
                 )
                 Column(
@@ -137,11 +119,9 @@ fun ReadinessDialog(uiState: MainUiState, onOpenSettings: () -> Unit, onDismiss:
                             }
                         }
                     }
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
                     Text(
-                        "Red Rocket can't check your signal, your phone credit, whether emergency alerts are on in your " +
-                            "phone's settings, or extra limits some phone makers add, such as AutoStart. " +
-                            "Use Test Send in Settings to be sure texts go out.",
+                        "Not checked: signal, credit, and your phone's own alert and AutoStart settings. To be sure, use Test Send.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -149,7 +129,7 @@ fun ReadinessDialog(uiState: MainUiState, onOpenSettings: () -> Unit, onDismiss:
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                     TextButton(onClick = { refresh++ }) { Text("Check again") }
                     Spacer(Modifier.width(8.dp))
-                    Button(onClick = onDismiss, shape = RoundedCornerShape(12.dp)) { Text("Done") }
+                    Button(onClick = onDismiss, shape = MaterialTheme.shapes.medium) { Text("Done") }
                 }
             }
         }
@@ -172,25 +152,24 @@ private fun ReadinessRow(item: ReadinessItem, onFix: () -> Unit) {
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 item.title,
-                style = MaterialTheme.typography.bodyLarge,
-                fontWeight = FontWeight.Bold,
+                style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onSurface
             )
-            Text(item.detail, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (item.detail.isNotEmpty()) Text(item.detail, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             val label = when (item.fix) {
                 ReadinessFix.NONE -> null
                 ReadinessFix.ALERT_ACCESS -> "Turn on access"
                 ReadinessFix.SMS_PERMISSION -> "Allow texts"
-                ReadinessFix.AIRPLANE_MODE -> "Open airplane mode"
-                ReadinessFix.SIM_SETTINGS -> "Open network settings"
+                ReadinessFix.AIRPLANE_MODE -> "Turn it off"
+                ReadinessFix.SIM_SETTINGS -> "Choose a SIM"
                 ReadinessFix.BATTERY -> "Allow background use"
                 ReadinessFix.APP_INFO -> "Open App info"
                 ReadinessFix.NOTIFICATIONS -> "Turn on notifications"
-                ReadinessFix.SCENARIOS -> "Go to scenarios"
+                ReadinessFix.SCENARIOS -> "Fix in Alert System"
                 ReadinessFix.APP_SETTINGS -> "Open Settings"
             }
             if (label != null) {
-                Button(onClick = onFix, shape = RoundedCornerShape(12.dp), modifier = Modifier.padding(top = 8.dp)) {
+                Button(onClick = onFix, shape = MaterialTheme.shapes.medium, modifier = Modifier.padding(top = 8.dp).heightIn(min = 48.dp)) {
                     Text(label)
                 }
             }
@@ -198,7 +177,7 @@ private fun ReadinessRow(item: ReadinessItem, onFix: () -> Unit) {
     }
 }
 
-private fun Context.findActivity(): Activity? {
+internal fun Context.findActivity(): Activity? {
     var context: Context? = this
     while (context is ContextWrapper) {
         if (context is Activity) return context
@@ -207,10 +186,19 @@ private fun Context.findActivity(): Activity? {
     return null
 }
 
-private fun Context.openAppInfo() = openFix(ReadinessFix.APP_INFO)
+internal fun Context.openAppInfo() = openFix(ReadinessFix.APP_INFO)
+
+internal fun Context.openWeb(url: String) {
+    try {
+        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+    } catch (e: Exception) {
+        Log.w("OpenWeb", "Failed to open URL: ${e.message}")
+        Toast.makeText(this, "No app here can open web pages", Toast.LENGTH_SHORT).show()
+    }
+}
 
 /** Opens the settings page for [fix], or the main settings page on phones that lack it. */
-private fun Context.openFix(fix: ReadinessFix) {
+internal fun Context.openFix(fix: ReadinessFix) {
     val packageUri = Uri.parse("package:$packageName")
     val intent = when (fix) {
         ReadinessFix.ALERT_ACCESS -> Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
@@ -230,5 +218,5 @@ private fun Context.openFix(fix: ReadinessFix) {
             Log.w("ReadinessDialog", "Could not open ${candidate.action}: ${e.message}")
         }
     }
-    Toast.makeText(this, "Open your phone's Settings app to change this.", Toast.LENGTH_LONG).show()
+    Toast.makeText(this, "Change this in your phone's Settings", Toast.LENGTH_LONG).show()
 }
