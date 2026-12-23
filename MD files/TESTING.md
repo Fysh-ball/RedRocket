@@ -208,22 +208,22 @@ Test each FalseAlarmDetector step:
 
 **Text inputs:**
 - Tap message box → ModalBottomSheet slides up, keyboard appears, field focused
-- Tap trigger chip area → opens preset picker (empty) or keyword sheet (has keywords)
 - Dismiss by tapping outside → content saved
 - Long text entry → no cursor jump, no text reset
 
 **Tabs:**
-- Click Alert System → smooth weight animation, blue highlight on tab
+- Click Alert System → smooth weight animation, highlight on tab
 - Click Dashboard → smooth animation, unread dot clears
 - No flash, no stutter
 
 **Dashboard:**
-- No recipients: "No recipients added" empty state
-- Recipients configured, not listening: "On Standby" card with pulsing dot
+- No recipients: "Nobody to hear from yet" with an "Add people" button
+- Recipients configured, not listening: "On standby" card with pulsing dot
 - Actively listening: timer + Stop button at top
 - Logs section: collapsed by default, expand/collapse works
 - Alert History section: collapsed by default, expand/collapse works
-- Clear buttons work correctly
+- Clear buttons ask first, then work
+- Call button opens the dialer with the right number
 
 **Undo popup:**
 - Appears after recipient removed / keyword removed
