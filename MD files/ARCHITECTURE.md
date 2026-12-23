@@ -310,17 +310,21 @@ File: `utils/ForceSendAbuseTracker.kt`
 - File: `ui/MainViewModel.kt`
 
 ### MainScreen
-- Tab 0 (Alert System): scenario dropdown, Alert Filters section (TriggerInput), groups section, force send slider
+- Tab 0 (Alert System), top to bottom: `WatchStatus`, notices, scenario picker, "When an alert mentions" (TriggerInput), "Text these people" and "With this message" (GroupsSection)
+- `LaunchArea` is pinned above the tab bar: send slider, lock, wait between sends, or what is missing; says how many people will be texted
 - Tab 1 (Dashboard): ResponseDashboard inline
 - Bottom: BrowserTabBar with tab weights animated via animateFloatAsState
 - Undo popup (bottom-center, slides up)
-- File: `ui/MainScreen.kt`
+- Tutorial steps scroll into view with BringIntoViewRequester
+- Files: `ui/MainScreen.kt`, `ui/AlertSystemParts.kt`, `ui/GroupsSection.kt`
 
-### TriggerInput (Alert Filters section)
-- Region selector: 48dp Surface matching ScenarioDropdown style; opens RegionPickerDialog (AlertDialog with full region list)
-- Activation Keywords sub-section: keyword chips (primaryContainer) + preset picker button opening TriggerPresetPickerDialog
-- Block Phrases sub-section: block phrase chips (errorContainer) + info button + preset picker button opening BlockPhrasePresetPicker
-- Chip style: bodyMedium text, 20dp corners, 8dp vertical padding, 24dp Close icon, weight(1f, fill=false) on text so the X is always visible
+### Shared input parts
+- `FieldWithButton`: field that opens its editor on tap, with a 56dp button beside it; `RemovableChip`; `InputSheet` (bottom sheet behind every text field, keeps typed text when swiped away); `RenameSheet`
+- `PickerField` and `PickerDialog`: choose, add, star, reorder and delete scenarios and groups
+- Files: `ui/InputParts.kt`, `ui/NamedListPicker.kt`
+
+### TriggerInput ("When an alert mentions")
+- Keyword chips, "Unless it also says" block phrase chips, and the country picker, which chooses the preset lists
 - File: `ui/TriggerInput.kt`
 
 ### BlockPhrasePresetPicker
@@ -330,33 +334,28 @@ File: `utils/ForceSendAbuseTracker.kt`
 - File: `ui/BlockPhrasePresetPicker.kt`
 
 ### ResponseDashboard
-- Shows: stat cards (Safe/Updates/Urgent), progress bar, per-recipient rows
+- Shows: Urgent / Want updates / Safe counts, reply progress bar, per-recipient rows (urgent first) with a Call button that opens the dialer
 - Listening timer with Stop button
-- Collapsible Logs (default collapsed, user-controlled)
-- Collapsible Alert History (default collapsed)
-- On Standby state: Surface card with pulsing green dot
+- Collapsible Logs and Alert history (default collapsed)
+- On standby state: card with pulsing dot; empty state with a button to add people
+- Status colors: `ui/theme/StatusColors.kt`
 - File: `ui/ResponseDashboard.kt`
 
 ### ReadinessDialog
 - Readiness check: one row per item, each OK, worth checking, or needs fixing, with a button to the right settings page
-- `ReadinessChip` next to the Alert System title shows the result and opens it
+- `WatchStatus` at the top of the Alert System tab shows the result and opens it
 - `ReadinessReader` reads the phone's state; `ReadinessCheck` (no Android calls, unit tested) decides the items
 - Read again when the window gains or loses focus and on "Check again"; no polling
 - Files: `ui/ReadinessDialog.kt`, `util/ReadinessCheck.kt`, `utils/ReadinessReader.kt`
 
 ### SettingsDialog
-- APPEARANCE: theme dropdown (52dp height)
-- DETECTION: wide spread toggle, alert sensitivity, reply listen hours
-- USER MANUAL: expandable accordion (6 sections) + Replay Tutorial button; covers Alert Filters (Activation Keywords + Block Phrases)
-- DEBUG (non-production only): debug toggle, force sequential, simulation tools
+- Sections: Appearance, Alerts, After sending, Test, Backup, Debug (dev builds only), Help (manual and tutorial)
 - File: `ui/SettingsDialog.kt`
 
 ### FirstLaunchScreen
-- 3-page HorizontalPager (non-swipeable, manual navigation)
-- Page 1 (WelcomePage): intro, About/FAQ/Disclaimer dialogs, Skip button
-- Page 2 (PermissionsPage): 6 permission cards, Skip button
-- Page 3 (ReadyPage): confirmation, Launch App button
-- Polls notification access + battery opt every 1 second
+- 3-page HorizontalPager (non-swipeable, manual navigation): welcome with disclaimer, permissions, ready
+- Next on the permissions page needs the two required permissions
+- Permissions are read again when the window gains focus; no polling
 - File: `ui/FirstLaunchScreen.kt`
 
 ---
