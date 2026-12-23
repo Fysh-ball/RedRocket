@@ -132,5 +132,5 @@ fun GroupsSection(
 internal fun smsLengthLabel(stats: SmsStats): String {
     val left = (stats.capacity - stats.units).coerceAtLeast(0)
     val size = if (stats.parts == 1) "1 text, $left characters left" else "${stats.parts} texts each"
-    return if (stats.isUnicode) "$size. Emoji use more space." else size
+    return if (stats.isUnicode) "$size. Emoji and some letters use more space." else size
 }

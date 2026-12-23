@@ -38,8 +38,6 @@ import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 
-private val TrackHeight = 64.dp
-
 /**
  * The launch control: drag the rocket across to send.
  * A screen reader activates it with a double tap, because it cannot drag; the countdown that follows can be cancelled.
@@ -55,10 +53,12 @@ fun SwipeToConfirm(
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
+    // Room for two lines of large text
+    val trackHeight = if (density.fontScale > 1.3f) 88.dp else 64.dp
     val confirm by rememberUpdatedState(onConfirm)
 
     var trackWidthPx by remember { mutableIntStateOf(0) }
-    val thumbPx = with(density) { TrackHeight.toPx() }
+    val thumbPx = with(density) { trackHeight.toPx() }
     val maxOffset by rememberUpdatedState((trackWidthPx - thumbPx).coerceAtLeast(0f))
     val offsetX = remember { Animatable(0f) }
     var isDragging by remember { mutableStateOf(false) }
@@ -79,7 +79,7 @@ fun SwipeToConfirm(
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
         Box(
             modifier = modifier
-                .height(TrackHeight)
+                .height(trackHeight)
                 .onSizeChanged { trackWidthPx = it.width }
                 .clip(CircleShape)
                 .background(if (enabled) scheme.errorContainer.copy(alpha = 0.6f) else scheme.surfaceVariant.copy(alpha = 0.5f))
@@ -105,7 +105,7 @@ fun SwipeToConfirm(
                 text = text,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = TrackHeight + 4.dp, end = 20.dp)
+                    .padding(start = trackHeight + 4.dp, end = 20.dp)
                     .graphicsLayer { alpha = if (maxOffset > 0f) (1f - offsetX.value / maxOffset * 1.6f).coerceIn(0f, 1f) else 1f },
                 textAlign = TextAlign.Center,
                 maxLines = 2,
@@ -116,7 +116,7 @@ fun SwipeToConfirm(
             Box(
                 modifier = Modifier
                     .offset { IntOffset(offsetX.value.roundToInt(), 0) }
-                    .size(TrackHeight)
+                    .size(trackHeight)
                     .pointerInput(enabled) {
                         if (!enabled) return@pointerInput
                         detectHorizontalDragGestures(

@@ -121,7 +121,7 @@ fun ReadinessDialog(uiState: MainUiState, onOpenSettings: () -> Unit, onDismiss:
                     }
                     HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
                     Text(
-                        "Not checked: signal, credit, and your phone's own alert and AutoStart settings. To be sure, use Test Send.",
+                        "Not checked: signal, credit and your phone's own alert settings. If your phone has an AutoStart setting, turn it on for Red Rocket. To be sure, send a test text from Settings.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

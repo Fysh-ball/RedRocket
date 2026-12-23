@@ -45,8 +45,8 @@ fun AbuseLockoutDialog(
     if (showOverrideConfirm) {
         AlertDialog(
             onDismissRequest = { showOverrideConfirm = false },
-            title = { Text("Send anyway?") },
-            text = { Text("You can only skip once.") },
+            title = { Text("Skip the wait?") },
+            text = { Text("You can only skip once. Then slide to send again.") },
             confirmButton = {
                 Button(
                     onClick = { showOverrideConfirm = false; onOverride() },
@@ -128,11 +128,11 @@ fun ManualSendDialog(
                 Text(
                     text = captcha,
                     style = MaterialTheme.typography.headlineSmall.copy(fontSize = 38.sp, lineHeight = 44.sp, letterSpacing = 5.sp),
-                    maxLines = 1
+                    textAlign = TextAlign.Center
                 )
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
-                    text = "Texts ${count(recipientCount, "person", "people")}.",
+                    text = "Texts ${count(recipientCount, "person", "people")}. Your carrier may charge.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,

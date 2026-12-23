@@ -101,7 +101,7 @@ fun TriggerInput(
             buttonLabel = "Pick from common phrases",
             onButton = { showBlockPhrasePresetPicker = true }
         ) {
-            if (blockPhrases.isEmpty()) FieldHint("Optional. Test and AMBER alerts are already ignored.")
+            if (blockPhrases.isEmpty()) FieldHint("Optional. AMBER alerts are already ignored.")
             else Chips {
                 blockPhrases.forEach { bp ->
                     RemovableChip(bp.phrase, colors.surfaceVariant, colors.onSurfaceVariant, onRemove = { onDeleteBlockPhrase(bp) })

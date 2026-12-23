@@ -168,13 +168,16 @@ fun PermissionsPage(onComplete: () -> Unit) {
         context.getSystemService(PowerManager::class.java)?.isIgnoringBatteryOptimizations(context.packageName) == true
     }
 
+    val asked = remember { mutableSetOf<String>() }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { results ->
         refresh++
-        // After two refusals Android stops asking, and the button would appear to do nothing
+        // After two refusals Android stops asking, and the button would appear to do nothing.
+        // Closing the first prompt without an answer looks the same, so only a second try counts.
         val activity = context.findActivity()
         val blocked = results.any { (permission, ok) ->
-            !ok && activity != null && !ActivityCompat.shouldShowRequestPermissionRationale(activity, permission)
+            !ok && permission in asked && activity != null && !ActivityCompat.shouldShowRequestPermissionRationale(activity, permission)
         }
+        asked += results.keys
         if (blocked) context.openAppInfo()
     }
 
