@@ -292,6 +292,8 @@ Test each FalseAlarmDetector step:
 - [ ] "This is not a test" always triggers
 - [ ] Lazarus retries for 4 hours with Keep Trying ON
 - [ ] Unsent messages resume after a reboot, and those over 4 hours old do not
+- [ ] Readiness check shows "Ready" on a set-up phone, and names each of these when switched: SMS permission, notification access, battery exemption, airplane mode, SIM removed, all scenarios locked
+- [ ] Two SIMs with none chosen for texts: texts still go out with the screen off
 - [ ] Adaptive state transitions work correctly
 - [ ] Captcha required for every force send after the first
 - [ ] Abuse lockout activates at 100 points

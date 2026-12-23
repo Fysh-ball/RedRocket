@@ -1,7 +1,9 @@
 package site.fysh.redrocket
 
 import android.app.Application
+import android.os.Build
 import android.telephony.SmsManager
+import android.telephony.SubscriptionManager
 import android.util.Log
 import site.fysh.redrocket.BuildConfig
 import site.fysh.redrocket.model.AppDatabase
@@ -177,9 +179,19 @@ class EmergencyApp : Application() {
      * Obtains a fresh SmsManager instance on each call. This avoids caching a stale
      * reference at startup and handles dual-SIM devices where the default subscription
      * may change between sends.
+     *
+     * With two SIMs and none chosen for texts, Android refuses every text sent in the background.
+     * The SIM used for data or calls is taken instead.
      */
     fun getSmsManager(): SmsManager? {
         return try {
+            if (SubscriptionManager.getDefaultSmsSubscriptionId() == SubscriptionManager.INVALID_SUBSCRIPTION_ID) {
+                listOf(
+                    SubscriptionManager.getDefaultDataSubscriptionId(),
+                    SubscriptionManager.getDefaultSubscriptionId()
+                ).firstOrNull { it != SubscriptionManager.INVALID_SUBSCRIPTION_ID }
+                    ?.let { return smsManagerForSim(it) }
+            }
             getSystemService(SmsManager::class.java)
                 ?: @Suppress("DEPRECATION") SmsManager.getDefault()
         } catch (e: Exception) {
@@ -192,6 +204,13 @@ class EmergencyApp : Application() {
             }
         }
     }
+
+    private fun smsManagerForSim(subscriptionId: Int): SmsManager =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            getSystemService(SmsManager::class.java).createForSubscriptionId(subscriptionId)
+        } else {
+            @Suppress("DEPRECATION") SmsManager.getSmsManagerForSubscriptionId(subscriptionId)
+        }
 
     /**
      * Returns the active SMS provider based on current settings.

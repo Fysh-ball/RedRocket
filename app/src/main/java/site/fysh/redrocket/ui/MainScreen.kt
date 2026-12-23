@@ -50,6 +50,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.mutableLongStateOf
@@ -73,6 +74,7 @@ fun MainScreen(viewModel: MainViewModel) {
         }
     }
     var showSettings by remember { mutableStateOf(false) }
+    var showReadiness by remember { mutableStateOf(false) }
     var scenarioToDelete by remember { mutableStateOf<List<String>?>(null) }
     val focusManager = LocalFocusManager.current
     val context = LocalContext.current
@@ -187,18 +189,27 @@ fun MainScreen(viewModel: MainViewModel) {
                 // Tab header
                 Column {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            "Alert System",
-                            style = MaterialTheme.typography.headlineSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            "v${BuildConfig.VERSION_NAME}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        // Title and version give way first, so the readiness chip is never cut off
+                        Row(
+                            modifier = Modifier.weight(1f).padding(end = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                "Alert System",
+                                style = MaterialTheme.typography.headlineSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                "v${BuildConfig.VERSION_NAME}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        ReadinessChip(uiState, onClick = { showReadiness = true })
                     }
                     HorizontalDivider(modifier = Modifier.padding(top = 6.dp))
                 }
@@ -703,6 +714,17 @@ fun MainScreen(viewModel: MainViewModel) {
                         currentMessageStatus = uiState.currentMessageStatus
                     )
                 }
+            }
+
+            if (showReadiness) {
+                ReadinessDialog(
+                    uiState = uiState,
+                    onOpenSettings = {
+                        showReadiness = false
+                        showSettings = true
+                    },
+                    onDismiss = { showReadiness = false }
+                )
             }
 
             if (showSettings) {

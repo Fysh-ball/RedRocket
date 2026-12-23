@@ -23,6 +23,7 @@ Tracks known bugs, edge cases, and unresolved issues.
 
 ## FIXED ISSUES (pending stable confirmation)
 
+- **[HIGH] EmergencyApp.kt / SmsResponseReceiver.kt - with two SIMs and none chosen for texts, Android can refuse texts sent in the background** → `getSmsManager()` uses the SIM chosen for data or calls; the automatic reply now uses it too
 - **[HIGH] EmergencyApp.kt / BootReceiver.kt / MainActivity.kt - messages still unsent when the phone rebooted, or the app crashed or was updated, stayed unsent until the next send** → `resumeUnsent()` continues them when the phone starts, after an app update and when the app is opened. Messages more than 4 hours old are not sent, and a notification says so
 - **[HIGH] SmsResponseReceiver.kt / SmsSender.kt - replies to a text that only went out after hours of retrying were ignored, because the listening window counted from the start of the send** → each delivered text restarts the window (`extendListening`)
 - **[MEDIUM] MainViewModel.kt - closing the app right after Stop could leave the stopped messages saved on disk** → the clean-up runs outside the screen's lifetime

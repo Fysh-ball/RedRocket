@@ -538,11 +538,7 @@ class SmsResponseReceiver : BroadcastReceiver() {
             return
         }
         try {
-            val smsManager = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                context.getSystemService(SmsManager::class.java)
-            } else {
-                @Suppress("DEPRECATION") SmsManager.getDefault()
-            }
+            val smsManager = (context.applicationContext as EmergencyApp).getSmsManager()
             val message = "Call 911 if it's a life threatening emergency"
             // Try up to 2 times
             var sent = false

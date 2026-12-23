@@ -18,12 +18,14 @@ Not yet tested on a device.
 - EmergencyApp.kt / BootReceiver.kt / MainActivity.kt: messages still unsent when the phone rebooted, or the app crashed or was updated, stayed unsent until the next send. Fix: `resumeUnsent()` continues them when the phone starts, after an app update and when the app is opened. Messages more than 4 hours old are not sent, and a notification says so.
 - SmsResponseReceiver.kt / SmsSender.kt: replies to a text that only went out after hours of retrying were ignored, because the listening window counted from the start of the send. Fix: each delivered text restarts the window (`extendListening`).
 - MainViewModel.kt: closing the app right after Stop could leave the stopped messages saved on disk. Fix: the clean-up runs outside the screen's lifetime.
+- EmergencyApp.kt / SmsResponseReceiver.kt: on phones with two SIMs and none chosen for texts, Android can refuse texts sent in the background. Fix: `getSmsManager()` uses the SIM chosen for data or calls; the automatic reply uses it too.
 
 ### Added
 - Setting "Send on Test Alerts" (off by default): official test alerts text the contacts for real, marked TEST ONLY, without locking the scenario.
 - Battery reminder while messages are being retried: after 1 minute for life-threatening alerts, after 30 minutes otherwise.
 - "Hide" on the sending popup while retrying, since retries can now last hours.
 - Lock card shows when an automatic lock ends.
+- Readiness check: a button next to the "Alert System" title shows "Ready" or how many things to fix. It opens a screen that checks alert access, SMS permission, SIM, contacts and messages, locks, battery exemption, Android's limits on unused apps, and notifications, with a button to fix each where the app can open the right page.
 
 ---
 
