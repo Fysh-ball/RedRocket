@@ -30,6 +30,10 @@ Includes the two sections below. Not yet tested on a device. Colors and theme ar
 - SettingsDialog.kt / MainScreen.kt: links and file pickers crashed on phones without an app for them. Fix: shows a message.
 - MainActivity.kt: status bar icons followed the phone's theme, not the app's. Fix: follow the app.
 - FirstLaunchScreen.kt: checked permissions every second. Fix: checks when the user comes back.
+- SwipeToConfirm.kt / SendDialogs.kt: large text could cut off the slider label and the send code. Fix: more room.
+- MainScreen.kt: replaying the tutorial from the Dashboard highlighted things that were not there. Fix: opens the Alert System tab first.
+- ResponseDashboard.kt: two contacts with the same name looked identical. Fix: shows their numbers.
+- ReadinessDialog.kt: the AutoStart advice for some phone brands is shown here now.
 
 ---
 

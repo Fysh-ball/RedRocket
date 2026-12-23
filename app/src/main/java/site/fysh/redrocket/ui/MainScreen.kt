@@ -427,6 +427,7 @@ fun MainScreen(viewModel: MainViewModel) {
                     onLocationEnrichmentToggle = { viewModel.onLocationEnrichmentToggle(it) },
                     onReplayTutorial = {
                         showSettings = false
+                        selectedTab = 0
                         viewModel.resetTutorial()
                     },
                     onDismiss = { showSettings = false }

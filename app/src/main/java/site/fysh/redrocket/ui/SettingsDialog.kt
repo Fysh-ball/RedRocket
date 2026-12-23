@@ -367,7 +367,7 @@ private fun TestSendSheet(onSend: (String) -> Unit, onDismiss: () -> Unit) {
             value = phone,
             onValueChange = { phone = it },
             placeholder = { Text("Your phone number") },
-            supportingText = { Text("Sends one real text, marked TEST") },
+            supportingText = { Text("Sends one real text, marked TEST. Your carrier may charge.") },
             singleLine = true,
             shape = MaterialTheme.shapes.medium,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone, imeAction = ImeAction.Send),

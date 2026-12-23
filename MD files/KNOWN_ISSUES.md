@@ -34,6 +34,9 @@ Tracks known bugs, edge cases, and unresolved issues.
 - **[MEDIUM] SettingsDialog.kt - "Add nearby events" didn't say that it sends the location to a server** → says so
 - **[MEDIUM] SettingsDialog.kt - the keyboard's Send button skipped the number check on a test text** → checked too
 - **[MEDIUM] MainScreen.kt / TutorialOverlay.kt - tutorial step 4 highlighted something off screen, and cards could be cut off** → each step scrolls into view
+- **[MEDIUM] SwipeToConfirm.kt / SendDialogs.kt - large text could cut off the slider label and the send code** → taller slider, and the code may wrap
+- **[LOW] MainScreen.kt - replaying the tutorial from the Dashboard highlighted things that were not there** → opens the Alert System tab first
+- **[LOW] ResponseDashboard.kt - two contacts with the same name looked identical** → shows their numbers
 - **[LOW] ResponseDashboard.kt - Clear buttons deleted at once** → ask first
 - **[LOW] TriggerInput.kt - no way back to the automatic region** → added
 - **[LOW] SettingsDialog.kt / MainScreen.kt - links and file pickers crashed on phones without an app for them** → shows a message

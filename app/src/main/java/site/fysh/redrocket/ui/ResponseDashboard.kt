@@ -146,8 +146,9 @@ fun ResponseDashboard(
             }
             else -> {
                 item { ReplyTally(people.mapNotNull { it.second?.responseCode }, people.size) }
+                val names = people.groupingBy { it.first.name.trim().lowercase() }.eachCount()
                 items(people, key = { normalizePhone(it.first.phoneNumber, region) }) { (recipient, response) ->
-                    PersonRow(recipient, response, now)
+                    PersonRow(recipient, response, now, showNumber = (names[recipient.name.trim().lowercase()] ?: 0) > 1)
                 }
             }
         }
@@ -325,7 +326,7 @@ private fun TallyNumber(label: String, value: Int, color: Color, modifier: Modif
 }
 
 @Composable
-private fun PersonRow(recipient: Recipient, response: ResponseRecord?, now: Long) {
+private fun PersonRow(recipient: Recipient, response: ResponseRecord?, now: Long, showNumber: Boolean) {
     val context = LocalContext.current
     val scheme = MaterialTheme.colorScheme
     val name = recipient.name.ifBlank { recipient.phoneNumber }
@@ -348,6 +349,10 @@ private fun PersonRow(recipient: Recipient, response: ResponseRecord?, now: Long
         ) {
             Column(Modifier.weight(1f).semantics(mergeDescendants = true) {}) {
                 Text(name, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                // Two people with the same name: the number tells them apart
+                if (showNumber && recipient.name.isNotBlank()) {
+                    Text(recipient.phoneNumber, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
+                }
                 if (response != null) {
                     Text(timeAgo(response.receivedAt, now), style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
                 }
