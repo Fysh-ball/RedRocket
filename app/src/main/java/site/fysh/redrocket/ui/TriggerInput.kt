@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import site.fysh.redrocket.util.FalseAlarmDetector
 import site.fysh.redrocket.model.BlockPhrase
 
 /** Preset trigger word categories with optional emoji icon. */
@@ -170,6 +171,14 @@ fun TriggerInput(
                     modifier = Modifier.size(28.dp)
                 )
             }
+        }
+
+        if (keywords.any { FalseAlarmDetector.isAmberAlert(it) }) {
+            Text(
+                "AMBER / child abduction alerts are always blocked, so those keywords never send.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.error
+            )
         }
 
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))

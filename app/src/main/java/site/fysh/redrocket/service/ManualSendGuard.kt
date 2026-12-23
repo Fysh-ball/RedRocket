@@ -5,6 +5,7 @@ import site.fysh.redrocket.model.Recipient
 import site.fysh.redrocket.model.Scenario
 import site.fysh.redrocket.model.ScenarioDao
 import site.fysh.redrocket.queue.MessageQueueManager
+import site.fysh.redrocket.util.FalseAlarmDetector
 import site.fysh.redrocket.util.RegionSettings
 import site.fysh.redrocket.util.normalizePhone
 import kotlinx.coroutines.*
@@ -80,6 +81,9 @@ class ManualSendGuard(
                         }
                     }
                 }
+                queueManager.noteSeverity(lockedScenarios.any { scenario ->
+                    FalseAlarmDetector.isLifeThreatening("${scenario.name} | ${scenario.description}")
+                })
                 onCountdownTick(0)
             }
         }

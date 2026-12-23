@@ -48,4 +48,43 @@ class FalseAlarmDetectorTest {
         val base = "Severe weather advisory for your county, heavy rain expected"
         assertEquals(fires("$base. Get the news"), fires("$base. Get the latest"))
     }
+
+    private val testAlert = "TEST of the Wireless Emergency Alert system. Tornado warning drill. No action is required."
+
+    @Test
+    fun `AMBER alerts never trigger`() {
+        listOf(
+            "AMBER Alert: Springfield, white Honda Civic, plate ABC123. Emergency alert.",
+            "Emergency Alert: AMBER ALERT child abduction, take action",
+            "Child abduction emergency issued for this area"
+        ).forEach {
+            assertFalse(it, fires(it))
+            assertTrue(it, FalseAlarmDetector.isBlockedDespiteKeywordMatch(it, emptyList()))
+            assertTrue(it, FalseAlarmDetector.isBlockedDespiteKeywordMatch(it, emptyList(), allowTestAlerts = true))
+        }
+        assertTrue(fires("Amber weather warning: extreme wind, danger to life. Take shelter now."))
+    }
+
+    @Test
+    fun `test alerts trigger only when allowed`() {
+        assertTrue(FalseAlarmDetector.isTestAlert(testAlert))
+        assertFalse(FalseAlarmDetector.isTestAlert("Tornado warning. Take shelter now. Latest update."))
+        assertTrue(FalseAlarmDetector.isBlockedDespiteKeywordMatch(testAlert, emptyList()))
+        assertFalse(FalseAlarmDetector.isBlockedDespiteKeywordMatch(testAlert, emptyList(), allowTestAlerts = true))
+        assertTrue(FalseAlarmDetector.markAsTest("Fire").startsWith("TEST ONLY"))
+    }
+
+    @Test
+    fun `severity for the battery reminder`() {
+        assertTrue(FalseAlarmDetector.isLifeThreatening("Tornado warning. Take shelter now."))
+        assertFalse(FalseAlarmDetector.isLifeThreatening("Heat advisory until 8 PM"))
+    }
+
+    @Test
+    fun `a test alert sends once per scenario in ten minutes`() {
+        assertTrue(TestAlertGate.tryAcquire("gate-a", 1_000_000))
+        assertFalse(TestAlertGate.tryAcquire("gate-a", 1_000_000 + 9 * 60_000))
+        assertTrue(TestAlertGate.tryAcquire("gate-b", 1_000_000))
+        assertTrue(TestAlertGate.tryAcquire("gate-a", 1_000_000 + 11 * 60_000))
+    }
 }

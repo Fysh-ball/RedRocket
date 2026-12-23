@@ -10,6 +10,7 @@ import android.content.pm.PackageManager
 import androidx.core.content.ContextCompat
 import site.fysh.redrocket.util.AlertSensitivity
 import site.fysh.redrocket.util.FalseAlarmDetector
+import site.fysh.redrocket.util.TestAlertGate
 import site.fysh.redrocket.util.RegionSettings
 import site.fysh.redrocket.utils.AppLogger
 import kotlinx.coroutines.Dispatchers
@@ -132,10 +133,10 @@ class EmergencyBroadcastReceiver : BroadcastReceiver() {
                     return@launch
                 }
 
-                // goAsync() has a 10s system limit. Timeout budget: 3s + 1s + 3s = 7s max.
+                // goAsync() has a 10s system limit. Timeout budget: 3s + 1s + 1s + 3s = 8s max.
                 // If adding more DB ops, reduce individual timeouts so total stays under 9s.
                 val allScenarios = withTimeoutOrNull(3_000L) {
-                    app.database.scenarioDao().getAllScenariosOnce()
+                    app.database.scenarioDao().getScenariosForSending()
                 } ?: run {
                     Log.w(TAG, "DB timeout loading scenarios - cell broadcast ignored")
                     return@launch
@@ -156,6 +157,10 @@ class EmergencyBroadcastReceiver : BroadcastReceiver() {
                     app.settings.alertSensitivity.first()
                 } ?: "MEDIUM"
                 val sensitivity = try { AlertSensitivity.valueOf(sensitivityStr) } catch (_: Exception) { AlertSensitivity.MEDIUM }
+
+                // Off by default. Read only for tests, so a real alert never waits for it.
+                val isTestSend = FalseAlarmDetector.isTestAlert(messageBody) &&
+                    withTimeoutOrNull(1_000L) { app.settings.allowTestAlerts.first() } == true
 
                 // Load user-defined block phrases (any language).
                 // Timeout guards against a slow DB stalling the goAsync() window.
@@ -204,10 +209,11 @@ class EmergencyBroadcastReceiver : BroadcastReceiver() {
 
                     val shouldTrigger = when {
                         !keywordMatches -> false
-                        FalseAlarmDetector.isBlockedDespiteKeywordMatch(messageBody, userBlockPhrases) -> false
+                        FalseAlarmDetector.isBlockedDespiteKeywordMatch(messageBody, userBlockPhrases, isTestSend) -> false
                         keywords.isNotEmpty() -> true  // keyword matched + not blocked = trigger
                         else -> FalseAlarmDetector.shouldTrigger(  // no-keyword: use sensitivity
-                            messageBody, emptyList(), isTrustedSource = true, sensitivity = sensitivity
+                            messageBody, emptyList(), isTrustedSource = true, sensitivity = sensitivity,
+                            allowTestAlerts = isTestSend
                         )
                     }
 
@@ -216,20 +222,22 @@ class EmergencyBroadcastReceiver : BroadcastReceiver() {
                         continue
                     }
 
-                    // Atomically lock the scenario. If another trigger path (e.g. EmergencyNotificationListener)
+                    // A test must not lock the scenario: a real alert may follow it.
+                    // Otherwise atomically lock the scenario. If another trigger path (e.g. EmergencyNotificationListener)
                     // already locked it in a concurrent call, rowsUpdated == 0 and we skip to prevent
                     // duplicate sends to all recipients.
-                    val rowsUpdated = app.database.scenarioDao().lockIfUnlocked(scenario.id)
-                    if (rowsUpdated == 0) {
-                        Log.i(TAG, "Scenario '${scenario.name}' already locked by concurrent trigger - duplicate send prevented")
+                    val claimed = if (isTestSend) TestAlertGate.tryAcquire(scenario.id)
+                        else app.database.scenarioDao().lockIfUnlocked(scenario.id) > 0
+                    if (!claimed) {
+                        Log.i(TAG, "Scenario '${scenario.name}' already claimed by concurrent trigger - duplicate send prevented")
                         continue
                     }
-                    Log.i(TAG, "[LOCKOUT] Scenario '${scenario.name}' locked after cell broadcast trigger.")
+                    Log.i(TAG, "[LOCKOUT] Scenario '${scenario.name}' ${if (isTestSend) "sending for a test, not locked" else "locked after cell broadcast trigger"}.")
 
                     // Trigger this scenario
                     Log.i(TAG, "TRIGGERED scenario '${scenario.name}' - enqueuing ${scenario.allRecipients().size} recipient(s)")
                     AppLogger.log(app.database, app.appScope, "scenario_triggered",
-                        "Scenario '${scenario.name}' triggered by cell broadcast")
+                        "Scenario '${scenario.name}' triggered by cell broadcast${if (isTestSend) " (TEST alert)" else ""}")
 
                     for (group in scenario.groups) {
                         if (group.recipients.isNotEmpty() && group.message.isNotBlank()) {
@@ -238,7 +246,11 @@ class EmergencyBroadcastReceiver : BroadcastReceiver() {
                                 enqueuedPhones.add(norm)  // returns false if already in set
                             }
                             if (deduped.isNotEmpty()) {
-                                app.queueManager.enqueueScenario(deduped, group.message, scenario.id)
+                                app.queueManager.enqueueScenario(
+                                    deduped,
+                                    if (isTestSend) FalseAlarmDetector.markAsTest(group.message) else group.message,
+                                    scenario.id
+                                )
                                 AppLogger.log(app.database, app.appScope, "group_processed",
                                     "Group '${group.name}' - ${deduped.size} contact(s) queued")
                             }
@@ -250,6 +262,7 @@ class EmergencyBroadcastReceiver : BroadcastReceiver() {
 
                 // Back-fill triggered scenario names so Alert History can display them
                 if (triggeredCount > 0) {
+                    if (!isTestSend) app.queueManager.noteSeverity(FalseAlarmDetector.isLifeThreatening(messageBody))
                     app.database.pastAlertDao().updateScenariosTriggered(
                         alertRowId, triggeredNames.joinToString(",")
                     )

@@ -1,5 +1,6 @@
 package site.fysh.redrocket.model
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.PrimaryKey
 import java.util.UUID
@@ -18,6 +19,9 @@ data class Scenario(
     val recipients: List<Recipient> = emptyList(), // Legacy - kept for DB compat; use groups instead
     val groups: List<Group> = emptyList(),
     val isLocked: Boolean = false,
+    /** When a lock set by a send ends by itself. 0 = locked by the user, stays until they unlock it. */
+    @ColumnInfo(defaultValue = "0")
+    val unlockAt: Long = 0L,
     val isFavorite: Boolean = false,
     val orderIndex: Int = 0,
     val lastModified: Long = System.currentTimeMillis()

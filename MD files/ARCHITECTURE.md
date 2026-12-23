@@ -26,7 +26,7 @@ There are three ways the system receives an alert:
 - File: `service/EmergencyNotificationListener.kt`
 
 ### 3. ManualSendGuard (user-initiated)
-- Force Send: user swipes slider, enters 6-char OTP captcha
+- Force Send: user swipes slider, enters 6-char OTP captcha (not asked on the first Force Send)
 - 5-second countdown before messages are enqueued
 - Sends all valid, unlocked scenarios simultaneously
 - File: `service/ManualSendGuard.kt`
@@ -69,8 +69,8 @@ File: `util/FalseAlarmDetector.kt`
 ## SCENARIO ENGINE
 
 ### Scenario
-- Top-level unit: name, trigger keywords (comma-separated), groups, isLocked, isFavorite, orderIndex
-- isLocked: set to true after triggering; must be manually reset to re-trigger
+- Top-level unit: name, trigger keywords (comma-separated), groups, isLocked, unlockAt, isFavorite, orderIndex
+- isLocked: set to true after triggering; locks set by a send end by themselves after 4 hours (`unlockAt`), even with the app closed; a lock the user sets stays until they unlock it
 - isValid(): must have at least one group with recipients AND a message
 - File: `model/Scenario.kt`
 
@@ -100,7 +100,9 @@ File: `util/FalseAlarmDetector.kt`
 - Failed queue: permanently failed messages
 - Tracks: successCount, retrySuccessCount, totalEnqueued, inFlightCount
 - Per-message status via StateFlow
-- Up to 5 retries before permanent failure (Lazarus has no limit)
+- Up to 5 retries before permanent failure (Lazarus has no count limit, only a 4-hour window)
+- `confirmLate()`: a confirmation that arrives after the 30s timeout takes the message out of the retry queue
+- `isLifeThreatening`: severity of the current batch; only affects the battery reminder
 - File: `queue/MessageQueueManager.kt`
 
 ### AdaptiveSendController (state machine)
@@ -145,9 +147,12 @@ Transitions:
 
 ### LazarusRetrySystem
 - Activated when primary queue exhausted but retry queue has failures
-- No retry limit - re-queues failed messages to end of retry queue indefinitely
-- 5-second wait between passes (if Keep Trying = ON)
-- Exits when retry queue empty AND (Keep Trying = OFF OR no new failures in last pass)
+- No retry-count limit - failed messages go to the end of the retry queue and are given up 4 hours after they were queued
+- Wait between passes (Keep Trying = ON): 5s, doubling to 5 minutes, back to 5s after any success
+- The wait ends early when new messages arrive, the retry queue empties or Keep Trying is turned off; new messages are sent first
+- Exits when the retry queue is empty, new messages are waiting, or Keep Trying = OFF (after one pass; the rest is marked failed)
+- `SendWakeLock` keeps the CPU awake while sending and lets the phone sleep during waits of 1 minute or more, woken by an alarm. In deep sleep Android may deliver that alarm several minutes late
+- `BatteryAdvice` adds a "save your battery" line to the notification and the sending popup: after 1 minute of retrying for a life-threatening alert, after 30 minutes otherwise
 - File: `service/LazarusRetrySystem.kt`
 
 ### SmsDeliveryReceiver
@@ -163,9 +168,9 @@ Transitions:
 ### SmsResponseReceiver
 - Listens for incoming SMS during active listen window
 - Global window: starts at first send, duration = replyListenHours setting (1–24h)
-- Per-contact window: 1 minute after first response from that contact
+- Per-contact window: 1 minute after first response from that contact; an urgent reply always gets through
 - Parses codes: "1"=Safe, "2"=Updates, "3"=Emergency
-- Maps phrases: "safe"/"ok"→1, "urgent"/"help"/"sos"→3, "keep me updated"→2
+- Maps phrases: "safe"/"ok"→1, "urgent"/"help"/"sos"→3 unless negated, "keep me updated"→2
 - Priority: 3 > 2 > 1 (Emergency always wins, cannot be downgraded)
 - Ignores messages from numbers not in recipients list
 - Stores ResponseRecord in database
@@ -260,8 +265,8 @@ File: `utils/ForceSendAbuseTracker.kt`
 
 ### AppDatabase (Room)
 - Entities: Scenario, ResponseRecord, PastAlert, ContactSendHistory, LogEntry, BlockPhrase, PendingMessage
-- Version: 12
-- Migrations: v6→v7 (groups column), v7→v8 (app_logs table), v8→v9 (block_phrases table), v9→v10 (seed block phrases), v10→v11 (pending_messages table), v11→v12 (unique block phrases; duplicates are deleted first)
+- Version: 13
+- Migrations: v6→v7 (groups column), v7→v8 (app_logs table), v8→v9 (block_phrases table), v9→v10 (seed block phrases), v10→v11 (pending_messages table), v11→v12 (unique block phrases; duplicates are deleted first), v12→v13 (unlockAt column)
 - `fallbackToDestructiveMigrationFrom(1, 2, 3, 4, 5)` - pre-beta versions only; v6+ users always migrate safely
 - Schema exported to `app/schemas/`; build fails if schema changes without a migration
 - File: `model/AppDatabase.kt`
@@ -377,7 +382,7 @@ AppLogger + PastAlert (always logged, always visible)
 - NEVER duplicate logic - reuse existing systems
 - Logging BEFORE filtering - always
 - Detection must evaluate ALL scenarios independently (not just current)
-- Scenario locking is permanent until manual reset
+- Automatic scenario locks end after 4 hours; manual locks stay until reset
 - UI must reflect actual system state - no fake states
 - Soft failures everywhere - no crash under any input
 - Both entry points (broadcast + notification) share the same detection + queue path

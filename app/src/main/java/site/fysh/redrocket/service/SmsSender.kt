@@ -5,7 +5,6 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.os.Build
 import android.telephony.SmsManager
 import android.util.Log
 import androidx.core.content.ContextCompat
@@ -15,17 +14,17 @@ import site.fysh.redrocket.util.maskPhone
 import site.fysh.redrocket.queue.MessageQueueManager
 import site.fysh.redrocket.queue.MessageTask
 import site.fysh.redrocket.utils.RateLimiter
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.TimeoutCancellationException
-import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import java.util.UUID
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
-import kotlin.coroutines.resume
 
 /**
  * Sends real SMS messages via Android SmsManager.
@@ -36,7 +35,9 @@ class SmsSender(
     private val smsManagerProvider: () -> SmsManager?,
     private val rateLimiter: RateLimiter,
     private val adaptiveController: AdaptiveSendController,
-    private val queueManager: MessageQueueManager
+    private val queueManager: MessageQueueManager,
+    /** Outlives a single send: waits for confirmations that arrive after the 30s timeout. */
+    private val lateScope: CoroutineScope
 ) : SmsProvider {
 
     private val TAG = "SmsSender"
@@ -87,7 +88,7 @@ class SmsSender(
             }
 
             SmsDeliveryReceiver.lastErrorType = 0  // a timeout must not reuse an old "radio off" result
-            val success = sendWithConfirmation(sm, task.recipient.phoneNumber, fullMessage, parts)
+            val success = sendWithConfirmation(sm, task, fullMessage, parts)
 
             if (success) {
                 adaptiveController.reportResult(true)
@@ -102,6 +103,8 @@ class SmsSender(
                 }
             }
             success
+        } catch (e: CancellationException) {
+            throw e  // sending was stopped, not a failed message
         } catch (e: Exception) {
             Log.e(TAG, "Unexpected exception for ${maskPhone(task.recipient.phoneNumber)}", e)
             adaptiveController.reportResult(false)
@@ -113,150 +116,86 @@ class SmsSender(
      * Calls sendTextMessage/sendMultipartTextMessage and suspends until the SMS_SENT
      * PendingIntent fires for ALL parts (max 30 seconds). Returns true only if every
      * part reports RESULT_OK; any part failure resumes immediately as false.
-     * Timeout after 30s is treated as failure so Lazarus can retry.
+     * Timeout after 30s is treated as failure so Lazarus can retry. The message may still be on its
+     * way then, so a confirmation that arrives later takes it out of the retry queue again.
      */
     private suspend fun sendWithConfirmation(
         sm: SmsManager,
-        phone: String,
+        task: MessageTask,
         message: String,
         parts: ArrayList<String>
     ): Boolean {
-        val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        } else {
-            PendingIntent.FLAG_UPDATE_CURRENT
+        val phone = task.recipient.phoneNumber
+        val flags = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        val groupId = UUID.randomUUID().toString()
+        val totalParts = parts.size
+        val confirmed = CompletableDeferred<Boolean>()
+        val remainingParts = AtomicInteger(totalParts)
+
+        fun forgetCallbacks() {
+            SmsDeliveryReceiver.pendingSent.keys.removeAll { it.startsWith(groupId) }
         }
 
-        return try {
-            withTimeout(30_000L) {
-                suspendCancellableCoroutine { cont ->
-                    if (parts.size > 1) {
-                        // Multipart: track each part with its own callback
-                        val groupId = UUID.randomUUID().toString()
-                        val totalParts = parts.size
-                        val partResults = ConcurrentHashMap<Int, Boolean>()
+        fun intentFor(broadcastAction: String, callbackId: String): PendingIntent = PendingIntent.getBroadcast(
+            context, nextRequestCode(),
+            Intent(context, SmsDeliveryReceiver::class.java).apply {
+                action = broadcastAction
+                putExtra(SmsDeliveryReceiver.EXTRA_CALLBACK_ID, callbackId)
+            },
+            flags
+        )
 
-                        for (i in parts.indices) {
-                            val partCallbackId = "${groupId}_part$i"
-                            SmsDeliveryReceiver.pendingSent[partCallbackId] = { success ->
-                                partResults[i] = success
-                                if (!success) {
-                                    // Any part failure means overall failure
-                                    SmsDeliveryReceiver.pendingSent.keys.removeAll {
-                                        it.startsWith(groupId)
-                                    }
-                                    if (cont.isActive) cont.resume(false)
-                                } else if (partResults.size == totalParts) {
-                                    // All parts succeeded
-                                    if (cont.isActive) cont.resume(true)
-                                }
-                            }
-                        }
-
-                        cont.invokeOnCancellation {
-                            SmsDeliveryReceiver.pendingSent.keys.removeAll {
-                                it.startsWith(groupId)
-                            }
-                        }
-
-                        val sentIntents = ArrayList<PendingIntent?>().apply {
-                            for (i in parts.indices) {
-                                val reqCode = nextRequestCode()
-                                add(PendingIntent.getBroadcast(
-                                    context, reqCode,
-                                    Intent(context, SmsDeliveryReceiver::class.java).apply {
-                                        action = SmsDeliveryReceiver.ACTION_SMS_SENT
-                                        putExtra(
-                                            SmsDeliveryReceiver.EXTRA_CALLBACK_ID,
-                                            "${groupId}_part$i"
-                                        )
-                                    },
-                                    flags
-                                ))
-                            }
-                        }
-
-                        val deliveryIntents = ArrayList<PendingIntent?>().apply {
-                            for (i in parts.indices) {
-                                val deliveryReqCode = nextRequestCode()
-                                add(PendingIntent.getBroadcast(
-                                    context, deliveryReqCode,
-                                    Intent(context, SmsDeliveryReceiver::class.java).apply {
-                                        action = SmsDeliveryReceiver.ACTION_SMS_DELIVERED
-                                        putExtra(
-                                            SmsDeliveryReceiver.EXTRA_CALLBACK_ID,
-                                            "${groupId}_delivery$i"
-                                        )
-                                    },
-                                    flags
-                                ))
-                            }
-                        }
-
-                        try {
-                            sm.sendMultipartTextMessage(
-                                phone, null, parts, sentIntents, deliveryIntents
-                            )
-                            Log.d(TAG, "sendMultipartTextMessage() called for ${maskPhone(phone)} " +
-                                "($totalParts parts) - awaiting SMS_SENT broadcasts")
-                        } catch (e: Exception) {
-                            Log.e(TAG, "sendMultipartTextMessage() threw for ${maskPhone(phone)}: ${e.message}")
-                            SmsDeliveryReceiver.pendingSent.keys.removeAll {
-                                it.startsWith(groupId)
-                            }
-                            if (cont.isActive) cont.resume(false)
-                        }
-                    } else {
-                        // Single part: simple callback
-                        val callbackId = UUID.randomUUID().toString()
-                        SmsDeliveryReceiver.pendingSent[callbackId] = { success ->
-                            if (cont.isActive) cont.resume(success)
-                        }
-                        cont.invokeOnCancellation {
-                            SmsDeliveryReceiver.pendingSent.remove(callbackId)
-                        }
-
-                        val reqCode = nextRequestCode()
-                        val sentIntent = PendingIntent.getBroadcast(
-                            context, reqCode,
-                            Intent(context, SmsDeliveryReceiver::class.java).apply {
-                                action = SmsDeliveryReceiver.ACTION_SMS_SENT
-                                putExtra(SmsDeliveryReceiver.EXTRA_CALLBACK_ID, callbackId)
-                            },
-                            flags
-                        )
-
-                        val deliveryReqCode = nextRequestCode()
-                        val deliveryIntent = PendingIntent.getBroadcast(
-                            context, deliveryReqCode,
-                            Intent(context, SmsDeliveryReceiver::class.java).apply {
-                                action = SmsDeliveryReceiver.ACTION_SMS_DELIVERED
-                                putExtra(
-                                    SmsDeliveryReceiver.EXTRA_CALLBACK_ID,
-                                    "${callbackId}_delivery"
-                                )
-                            },
-                            flags
-                        )
-
-                        try {
-                            sm.sendTextMessage(
-                                phone, null, message, sentIntent, deliveryIntent
-                            )
-                            Log.d(TAG, "sendTextMessage() called for ${maskPhone(phone)} " +
-                                "- awaiting SMS_SENT broadcast")
-                        } catch (e: Exception) {
-                            Log.e(TAG, "sendTextMessage() threw for ${maskPhone(phone)}: ${e.message}")
-                            SmsDeliveryReceiver.pendingSent.remove(callbackId)
-                            if (cont.isActive) cont.resume(false)
-                        }
-                    }
+        val sentIntents = ArrayList<PendingIntent>(totalParts)
+        val deliveryIntents = ArrayList<PendingIntent>(totalParts)
+        for (i in parts.indices) {
+            val callbackId = "${groupId}_part$i"
+            SmsDeliveryReceiver.pendingSent[callbackId] = { success ->
+                if (!success) {
+                    // Any part failure means overall failure
+                    forgetCallbacks()
+                    confirmed.complete(false)
+                } else if (remainingParts.decrementAndGet() == 0) {
+                    confirmed.complete(true)
                 }
             }
-        } catch (e: TimeoutCancellationException) {
-            // 30s elapsed with no confirmation - treat as failure so Lazarus can retry
-            Log.w(TAG, "SMS_SENT timeout for ${maskPhone(phone)} - treating as failure for retry")
-            false
+            sentIntents.add(intentFor(SmsDeliveryReceiver.ACTION_SMS_SENT, callbackId))
+            deliveryIntents.add(intentFor(SmsDeliveryReceiver.ACTION_SMS_DELIVERED, "${groupId}_delivery$i"))
         }
+
+        try {
+            if (totalParts > 1) {
+                sm.sendMultipartTextMessage(phone, null, parts, sentIntents, deliveryIntents)
+            } else {
+                sm.sendTextMessage(phone, null, message, sentIntents[0], deliveryIntents[0])
+            }
+            Log.d(TAG, "Handed to Android for ${maskPhone(phone)} ($totalParts part(s)) - awaiting SMS_SENT")
+        } catch (e: Exception) {
+            Log.e(TAG, "SmsManager threw for ${maskPhone(phone)}: ${e.message}")
+            forgetCallbacks()
+            return false
+        }
+
+        val result = try {
+            withTimeoutOrNull(CONFIRM_TIMEOUT_MS) { confirmed.await() }
+        } catch (e: CancellationException) {
+            forgetCallbacks()
+            throw e
+        }
+        if (result != null) return result
+
+        // No confirmation yet - treat as failure so Lazarus can retry
+        Log.w(TAG, "SMS_SENT timeout for ${maskPhone(phone)} - treating as failure for retry")
+        lateScope.launch {
+            val arrivedLate = withTimeoutOrNull(LATE_CONFIRM_MS) { confirmed.await() }
+            forgetCallbacks()
+            if (arrivedLate == true) queueManager.confirmLate(task)
+        }
+        return false
+    }
+
+    private companion object {
+        const val CONFIRM_TIMEOUT_MS = 30_000L
+        /** How long after the timeout a confirmation still counts. */
+        const val LATE_CONFIRM_MS = 30 * 60_000L
     }
 }

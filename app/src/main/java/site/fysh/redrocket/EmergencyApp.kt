@@ -10,6 +10,7 @@ import site.fysh.redrocket.queue.MessageQueueManager
 import site.fysh.redrocket.service.LazarusRetrySystem
 import site.fysh.redrocket.service.ManualSendGuard
 import site.fysh.redrocket.service.SmsProvider
+import site.fysh.redrocket.service.SendWakeLock
 import site.fysh.redrocket.service.SmsSender
 import site.fysh.redrocket.service.SmsResponseReceiver
 import site.fysh.redrocket.utils.AppSettings
@@ -55,6 +56,7 @@ class EmergencyApp : Application() {
     lateinit var smsSender: SmsSender
     lateinit var manualGuard: ManualSendGuard
     lateinit var lazarusSystem: LazarusRetrySystem
+    lateinit var sendWakeLock: SendWakeLock
     lateinit var mockSender: MockSmsSender
     lateinit var debugSimulator: DebugSimulator
     lateinit var database: AppDatabase
@@ -80,13 +82,14 @@ class EmergencyApp : Application() {
         adaptiveController = AdaptiveSendController()
         rateLimiter = RateLimiter()
         
-        smsSender = SmsSender(this, { getSmsManager() }, rateLimiter, adaptiveController, queueManager)
+        smsSender = SmsSender(this, { getSmsManager() }, rateLimiter, adaptiveController, queueManager, appScope)
         mockSender = MockSmsSender(rateLimiter, adaptiveController, queueManager)
         
         manualGuard = ManualSendGuard(queueManager, database.scenarioDao())
         
+        sendWakeLock = SendWakeLock(this)
         // Lazarus system needs to use whatever provider is currently active
-        lazarusSystem = LazarusRetrySystem(queueManager, adaptiveController) { getActiveSmsProvider() }
+        lazarusSystem = LazarusRetrySystem(queueManager, adaptiveController, sendWakeLock::sleep) { getActiveSmsProvider() }
 
         debugSimulator = DebugSimulator(this, queueManager, mockSender)
         

@@ -64,34 +64,36 @@ During work:
 - FalseAlarmDetector is the ONLY place detection decisions are made
 - Step order (0→7) must never change - steps are deterministic and ordered
 - AMBER_BLOCK (Step 0) must always run FIRST, before everything else
+- Test alerts are blocked unless the user turns on "Send on Test Alerts" (off by default). Those sends are marked TEST ONLY and never lock a scenario
 - HARD_OVERRIDE (Step 1) must always run BEFORE scoring
 - Adding new phrases: add to the correct step's list only
 - Never add logic outside FalseAlarmDetector for trigger decisions
 
 ### Scenario System
 - ALL scenarios are evaluated independently on every alert - never just the "current" scenario
-- Scenario locking is permanent until manual user reset - do not auto-unlock
+- Scenario locks: locks set by a send end by themselves after 4 hours (`unlockAt`), even with the app closed; a lock the user sets stays until they unlock it
+- Every send path loads scenarios with `ScenarioDao.getScenariosForSending()`, which releases expired locks first
 - isValid() must always require at least one group with recipients AND a message
 - Scenario IDs are stable - do not regenerate them
 
 ### Messaging Pipeline
 - MessageQueueManager is the only queue - never enqueue directly to SmsSender
 - AdaptiveSendController state transitions are defined - do not add new states
-- LazarusRetrySystem has no retry limit - do not add one
+- LazarusRetrySystem has no retry-count limit - do not add one. A message is given up 4 hours after it was queued
 - RateLimiter 150ms floor must not be removed (carrier compliance)
 - MockSmsSender must ONLY be used in debug mode - check BuildConfig.IS_PRODUCTION
 
 ### Force Send System
-- ManualSendGuard captcha is required for every manual send
+- ManualSendGuard captcha is required for every manual send except the first Force Send (0 abuse points)
 - The 5-second countdown must always be present
 - ForceSendAbuseTracker must be called on every force send - do not bypass
 - The one-time override only works on the 1st lockout - do not expand this
 
 ### Response Tracking
 - Priority rule: code 3 cannot be downgraded by a later code 2 or 1
-- Per-contact 1-minute window is intentional - do not extend
+- Per-contact 1-minute window is intentional - do not extend. An urgent reply (3) always gets through it
 - Responses from numbers not in recipients list must be ignored silently
-- "help", "sos", "urgent" → always map to 3
+- "help", "sos", "urgent" → map to 3 unless negated ("I don't need help" is not urgent). When unclear, treat as 3
 
 ### Logging
 - AppLogger is fire-and-forget - never await it on the send path

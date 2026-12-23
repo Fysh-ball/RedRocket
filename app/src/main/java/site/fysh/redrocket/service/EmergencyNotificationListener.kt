@@ -12,6 +12,7 @@ import site.fysh.redrocket.util.AlertSensitivity
 import site.fysh.redrocket.util.EasContentMatcher
 import site.fysh.redrocket.util.EmergencyPackageDetector
 import site.fysh.redrocket.util.FalseAlarmDetector
+import site.fysh.redrocket.util.TestAlertGate
 import site.fysh.redrocket.util.RegionSettings
 import site.fysh.redrocket.utils.AppLogger
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -226,6 +227,11 @@ class EmergencyNotificationListener : NotificationListenerService() {
         } ?: "MEDIUM"
         val sensitivity = try { AlertSensitivity.valueOf(sensitivityStr) } catch (_: Exception) { AlertSensitivity.MEDIUM }
 
+        // Off by default. Only the phone's own alert app counts: with Global Keyword Detection on,
+        // a news app writing about a test must not text anyone.
+        val isTestSend = isKnownEmergencyPackage && FalseAlarmDetector.isTestAlert(content) &&
+            withTimeoutOrNull(1_000L) { app.settings.allowTestAlerts.first() } == true
+
         // Load user-defined block phrases (any language).
         // Timeout guards against a slow DB stalling the notification processing coroutine.
         val userBlockPhrases = withTimeoutOrNull(5_000L) {
@@ -234,7 +240,7 @@ class EmergencyNotificationListener : NotificationListenerService() {
 
         // Load ALL scenarios - every scenario actively listens for its trigger words
         val allScenarios = withTimeoutOrNull(5_000L) {
-            app.database.scenarioDao().getAllScenariosOnce()
+            app.database.scenarioDao().getScenariosForSending()
         } ?: run {
             Log.w(TAG, "DB timeout loading scenarios from $packageName - notification ignored")
             // Back-fill the orphaned PastAlert row so it does not appear in Alert History
@@ -277,13 +283,14 @@ class EmergencyNotificationListener : NotificationListenerService() {
             // - No keywords: wildcard — FalseAlarmDetector evaluates content quality against
             //   the sensitivity threshold (HIGH = broad, LOW = life-threatening only).
             val isMatched = if (keywords.isEmpty()) {
-                !FalseAlarmDetector.isBlockedDespiteKeywordMatch(content, userBlockPhrases) &&
+                !FalseAlarmDetector.isBlockedDespiteKeywordMatch(content, userBlockPhrases, isTestSend) &&
                 FalseAlarmDetector.shouldTrigger(
-                    content, emptyList(), isTrustedSource = true, sensitivity = sensitivity
+                    content, emptyList(), isTrustedSource = true, sensitivity = sensitivity,
+                    allowTestAlerts = isTestSend
                 )
             } else {
                 keywords.any { kw -> FalseAlarmDetector.keywordMatchesContent(kw, contentLower) }
-                    && !FalseAlarmDetector.isBlockedDespiteKeywordMatch(content, userBlockPhrases)
+                    && !FalseAlarmDetector.isBlockedDespiteKeywordMatch(content, userBlockPhrases, isTestSend)
             }
 
             if (!isMatched) continue
@@ -302,20 +309,22 @@ class EmergencyNotificationListener : NotificationListenerService() {
                 continue
             }
 
-            // Atomically lock the scenario. If another trigger path (e.g. EmergencyBroadcastReceiver)
+            // A test must not lock the scenario: a real alert may follow it.
+            // Otherwise atomically lock the scenario. If another trigger path (e.g. EmergencyBroadcastReceiver)
             // already locked it in a concurrent call, rowsUpdated == 0 and we skip to prevent
             // duplicate sends to all recipients.
-            val rowsUpdated = app.database.scenarioDao().lockIfUnlocked(scenario.id)
-            if (rowsUpdated == 0) {
-                Log.i(TAG, "Scenario '${scenario.name}' already locked by concurrent trigger - duplicate send prevented")
+            val claimed = if (isTestSend) TestAlertGate.tryAcquire(scenario.id)
+                else app.database.scenarioDao().lockIfUnlocked(scenario.id) > 0
+            if (!claimed) {
+                Log.i(TAG, "Scenario '${scenario.name}' already claimed by concurrent trigger - duplicate send prevented")
                 continue
             }
-            Log.i(TAG, "[LOCKOUT] Scenario '${scenario.name}' locked after notification trigger.")
+            Log.i(TAG, "[LOCKOUT] Scenario '${scenario.name}' ${if (isTestSend) "sending for a test, not locked" else "locked after notification trigger"}.")
 
             // Trigger this scenario
             Log.i(TAG, "TRIGGERED scenario '${scenario.name}' - enqueuing ${scenario.allRecipients().size} recipient(s)")
             AppLogger.log(app.database, app.appScope, "scenario_triggered",
-                "Scenario '${scenario.name}' triggered by notification from $packageName")
+                "Scenario '${scenario.name}' triggered by notification from $packageName${if (isTestSend) " (TEST alert)" else ""}")
 
             for (group in scenario.groups) {
                 if (group.recipients.isNotEmpty() && group.message.isNotBlank()) {
@@ -324,10 +333,10 @@ class EmergencyNotificationListener : NotificationListenerService() {
                         enqueuedPhones.add(norm)  // returns false if already in set
                     }
                     if (deduped.isNotEmpty()) {
-                        val finalMessage = if (enrichment != null) {
-                            "${group.message}\n\n$enrichment"
-                        } else {
-                            group.message
+                        val finalMessage = when {
+                            isTestSend -> FalseAlarmDetector.markAsTest(group.message)
+                            enrichment != null -> "${group.message}\n\n$enrichment"
+                            else -> group.message
                         }
                         app.queueManager.enqueueScenario(deduped, finalMessage, scenario.id)
                         AppLogger.log(app.database, app.appScope, "group_processed",
@@ -337,6 +346,10 @@ class EmergencyNotificationListener : NotificationListenerService() {
             }
             triggeredNames.add(scenario.name)
             triggeredCount++
+        }
+
+        if (triggeredCount > 0 && !isTestSend) {
+            app.queueManager.noteSeverity(FalseAlarmDetector.isLifeThreatening(content))
         }
 
         // Back-fill triggered scenario names into the EAS PastAlert entry logged above.

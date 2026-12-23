@@ -30,7 +30,8 @@ class AdaptiveSendController {
     private val consecutiveSuccesses = AtomicInteger(0)
     private val lazarusPassCount = AtomicInteger(0)
     @Volatile private var isForceSequential = false
-    @Volatile private var keepTrying = true
+    private val _keepTrying = MutableStateFlow(true)
+    val keepTryingFlow: StateFlow<Boolean> = _keepTrying.asStateFlow()
 
     /**
      * Called after every send attempt. Drives state transitions per spec.
@@ -139,11 +140,11 @@ class AdaptiveSendController {
     }
 
     fun setKeepTrying(enabled: Boolean) {
-        keepTrying = enabled
+        _keepTrying.value = enabled
         Log.d(TAG, "Keep Trying set to $enabled")
     }
 
-    fun isKeepTrying(): Boolean = keepTrying
+    fun isKeepTrying(): Boolean = _keepTrying.value
 
     fun setForceSequential(enabled: Boolean) {
         val wasForced = isForceSequential

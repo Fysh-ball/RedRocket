@@ -52,13 +52,13 @@ All items must pass:
 **Messaging:**
 - [ ] Messages send in MULTI_THREADED mode successfully
 - [ ] Adaptive state switches on 5 failures
-- [ ] Lazarus retries indefinitely with Keep Trying ON
+- [ ] Lazarus retries for 4 hours with Keep Trying ON
 - [ ] Rate limiter 150ms floor intact
 - [ ] Production build uses 1000ms/2000ms delays (not 0ms)
 - [ ] MockSmsSender NOT active in production builds
 
 **Force Send:**
-- [ ] Captcha required every time
+- [ ] Captcha required every time after the first Force Send
 - [ ] 5-second countdown present
 - [ ] Abuse tracker fires at correct thresholds
 

@@ -166,7 +166,12 @@ class EmergencySendingService : Service() {
 
         if (processingJob?.isActive != true) {
             processingJob = serviceScope.launch {
-                processQueue(app)
+                app.sendWakeLock.acquire()
+                try {
+                    processQueue(app)
+                } finally {
+                    app.sendWakeLock.release()
+                }
             }
         }
 
@@ -329,8 +334,9 @@ class EmergencySendingService : Service() {
                 else -> "$completed / $total  •  Mode: $stateName"
             }
 
-            builder.setStyle(NotificationCompat.BigTextStyle().bigText(text))
-            builder.setContentText(text)
+            val advice = if (isDone) null else (application as EmergencyApp).lazarusSystem.batteryAdvice()
+            builder.setStyle(NotificationCompat.BigTextStyle().bigText(if (advice != null) "$text\n\n$advice" else text))
+            builder.setContentText(advice ?: text)
 
             if (total > 0 && !isDone) {
                 builder.setProgress(total, completed, false)

@@ -16,8 +16,8 @@ import java.text.Normalizer
  *          Score threshold = 4.
  *
  * RED phrases (Step 4) ALWAYS trigger regardless of sensitivity and source trust.
- * The only thing that can prevent a RED phrase from triggering is the Hard Block
- * (explicit test phrase).
+ * The only things that can prevent a RED phrase from triggering are the AMBER Block and
+ * the Hard Block (explicit test phrase).
  */
 enum class AlertSensitivity { HIGH, MEDIUM, LOW }
 
@@ -25,6 +25,7 @@ enum class AlertSensitivity { HIGH, MEDIUM, LOW }
  * Deterministic emergency detection system with full multilingual support.
  *
  * Decision flow - no middle states:
+ *   0. AMBER Block - child abduction alert                     → DO NOT TRIGGER, whatever else it says
  *   1. Hard Override - trusted source + extreme action/danger  → TRIGGER instantly
  *   2. Override phrase ("this is not a test")                  → TRIGGER instantly
  *   3. Hard Block - explicit test phrase, no override      → DO NOT TRIGGER instantly
@@ -75,7 +76,7 @@ object FalseAlarmDetector {
     // Short entries that also occur inside unrelated words ("sel" in "yourself", "hot" in "photo",
     // "test" in "latest"). See hitIn().
     private val WHOLE_WORD_PHRASES = setOf("sel", "seli", "hot", "hotet")
-    private val WORD_START_PHRASES = setOf("test")
+    private val WORD_START_PHRASES = setOf("test", "amber alert", "child alert")
 
     // Hard Override phrases: trusted source + ANY of these → instant TRIGGER
     // Strong action - direct shelter/evacuation commands
@@ -255,6 +256,36 @@ object FalseAlarmDetector {
         "এটি মহড়া নয়", "এটি পরীক্ষা নয়"
     ).map { normalize(it) }
 
+    // AMBER Block: names of child abduction alerts → instant DO NOT TRIGGER, before every other step.
+    // Only the alert's name or an explicit abduction belongs here. A looser phrase such as
+    // "missing child" could appear in a flood or storm alert and silence it.
+    private val AMBER_PHRASES = listOf(
+        // English (used untranslated in many countries)
+        "amber alert", "child alert", "child abduction", "abducted child", "missing child alert",
+        // French
+        "alerte amber", "alerte enlèvement", "enlèvement d'enfant", "enlèvement enfant",
+        // Spanish / Portuguese
+        "alerta amber", "alerta sofía", "secuestro de menor", "rapto de criança",
+        // German / Dutch
+        "Kindesentführung", "kindontvoering", "vermist kind alert",
+        // Italian
+        "rapimento di minore",
+        // Swedish / Norwegian / Danish / Finnish
+        "barnbortförande", "barnebortføring", "bortføring af barn", "lapsikaappaus",
+        // Polish / Ukrainian / Russian
+        "porwanie dziecka", "викрадення дитини", "похищение ребёнка",
+        // Japanese / Korean
+        "アンバーアラート", "子供の誘拐",
+        "앰버 경보", "앰버경보", "실종 경보", "실종경보", "아동 납치", "어린이 납치",
+        // Chinese Simplified / Traditional
+        "安珀警报", "儿童失踪警报", "儿童失踪紧急警报", "儿童绑架",
+        "安珀警報", "兒童失蹤警報", "兒童失蹤緊急警報", "兒童綁架",
+        // Arabic / Turkish
+        "تنبيه أمبر", "اختطاف طفل", "çocuk kaçırma",
+        // Indonesian / Hindi
+        "penculikan anak", "बाल अपहरण"
+    ).map { normalize(it) }
+
     // Hard Block: explicit test phrases → instant DO NOT TRIGGER
     private val HARD_TEST_PHRASES = listOf(
         // English
@@ -266,6 +297,8 @@ object FalseAlarmDetector {
         "this is just a drill",
         "test of the alert system",
         "test of the emergency",
+        "test of the wireless emergency",
+        "test of the national wireless",
         // French (pre-normalized)
         "ceci est un test", "ceci est un exercice",
         "test du systeme d alerte",
@@ -568,18 +601,28 @@ object FalseAlarmDetector {
      * Returns true if [rawContent] should be suppressed even when a user keyword matched.
      *
      * The user's keyword is authoritative - the only things that override it are:
+     *  • AMBER Block - child abduction alerts never trigger, even with an Override phrase.
      *  • Hard Block - built-in test phrases ("this is a test") block triggering,
      *                 unless an Override phrase ("this is not a drill") is also present.
      *  • User Block Phrases - user-defined phrases (any language) checked the same way as
      *                         the built-in Hard Block. Override phrases still cancel them.
+     *
+     * With [allowTestAlerts] the built-in test phrases no longer block. They are also seeded into
+     * the user's own list, so those copies are skipped too; phrases the user wrote still block.
      */
     fun isBlockedDespiteKeywordMatch(
         rawContent: String,
-        userBlockPhrases: List<String> = emptyList()
+        userBlockPhrases: List<String> = emptyList(),
+        allowTestAlerts: Boolean = false
     ): Boolean {
         val content = normalize(rawContent)
+        if (AMBER_PHRASES.hitIn(content) != null) {
+            Log.i(TAG, "KEYWORD MATCH SUPPRESSED: AMBER Block")
+            return true
+        }
         val normalizedUserPhrases = userBlockPhrases.map { normalize(it) }
-        val hasHardTest = HARD_TEST_PHRASES.hitIn(content) != null
+            .filterNot { allowTestAlerts && it in HARD_TEST_PHRASES }
+        val hasHardTest = (!allowTestAlerts && HARD_TEST_PHRASES.hitIn(content) != null)
                        || normalizedUserPhrases.any { it.isNotBlank() && content.contains(it) }
         if (!hasHardTest) return false
         val hasOverride = OVERRIDE_PHRASES.hitIn(content) != null
@@ -653,12 +696,14 @@ object FalseAlarmDetector {
      * @param sensitivity      Detection sensitivity - adjusts score threshold for non-RED messages.
      *                         HIGH = 4 (watches/advisories), MEDIUM = 6 (default), LOW = 9 (major threats only).
      *                         RED phrases (Step 4) ALWAYS bypass sensitivity - they trigger at any level.
+     * @param allowTestAlerts  User opted in to test broadcasts: Step 3 triggers instead of blocking.
      */
     fun shouldTrigger(
         message: String,
         triggerWords: List<String>,
         isTrustedSource: Boolean = false,
-        sensitivity: AlertSensitivity = AlertSensitivity.MEDIUM
+        sensitivity: AlertSensitivity = AlertSensitivity.MEDIUM,
+        allowTestAlerts: Boolean = false
     ): Boolean {
         val threshold = when (sensitivity) {
             AlertSensitivity.HIGH   -> 4
@@ -676,6 +721,12 @@ object FalseAlarmDetector {
         }
 
         Log.d(TAG, "EVALUATING [trusted=$isTrustedSource sensitivity=$sensitivity threshold=$threshold]: \"${content.take(140)}\"")
+
+        // Step 0: AMBER Block - must stay first, or the Hard Override would send on "take shelter" etc.
+        if (AMBER_PHRASES.hitIn(content) != null) {
+            Log.i(TAG, "AMBER BLOCK - DO NOT TRIGGER")
+            return false
+        }
 
         // Step 1: Hard Override - trusted source + extreme action or danger
         if (isTrustedSource) {
@@ -697,8 +748,8 @@ object FalseAlarmDetector {
         // Step 3: Hard Block - explicit test phrase
         val hardTestHit = HARD_TEST_PHRASES.hitIn(content)
         if (hardTestHit != null) {
-            Log.i(TAG, "HARD BLOCK: '$hardTestHit' - DO NOT TRIGGER")
-            return false
+            Log.i(TAG, "HARD BLOCK: '$hardTestHit' - ${if (allowTestAlerts) "test alerts allowed, TRIGGERING" else "DO NOT TRIGGER"}")
+            return allowTestAlerts
         }
 
         // Step 4: RED phrase - life-threatening condition bypasses sensitivity
@@ -813,6 +864,28 @@ object FalseAlarmDetector {
         if (content.isBlank()) return false
         val normalized = normalize(content)
         return HARD_TEST_PHRASES.hitIn(normalized) != null
+    }
+
+    /**
+     * True if [content] is a test broadcast as far as sending is concerned: it says so, and does
+     * not also say "this is not a test". A message sent for it must be marked as a test.
+     */
+    fun isTestAlert(content: String): Boolean =
+        isExplicitTestBroadcast(content) && OVERRIDE_PHRASES.hitIn(normalize(content)) == null
+
+    /** What contacts receive when a test alert sends. The first words must rule out a real emergency. */
+    fun markAsTest(message: String): String = "TEST ONLY - NOT A REAL EMERGENCY.\n\n$message"
+
+    /** True if [content] is a child abduction alert (or, in the keyword editor, a keyword for one). */
+    fun isAmberAlert(content: String): Boolean = AMBER_PHRASES.hitIn(normalize(content)) != null
+
+    /**
+     * True if [content] describes a threat to life. Only decides how strongly the sending
+     * notification asks the user to save battery - never whether anything is sent.
+     */
+    fun isLifeThreatening(content: String): Boolean {
+        val normalized = normalize(content)
+        return RED_TRIGGER_PHRASES.hitIn(normalized) != null || EXTREME_DANGER_PHRASES.hitIn(normalized) != null
     }
 
     /**

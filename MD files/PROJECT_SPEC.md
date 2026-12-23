@@ -54,7 +54,7 @@ A Scenario is the top-level unit. Each scenario has:
 - **Activation Keywords**: comma-separated phrases that trigger the scenario when matched in alert content
 - **Block Phrases**: words or phrases in any language that suppress triggering even when keywords match (e.g. "this is a test")
 - **Groups**: one or more groups, each with its own recipients and message
-- **isLocked**: true after triggering - must be manually reset
+- **isLocked**: true after triggering - ends by itself after 4 hours or by manual reset; a manual lock stays until reset
 - **isFavorite**: protected from deletion
 
 Multiple scenarios can exist. All valid, unlocked scenarios fire simultaneously when a matching alert arrives.
@@ -78,7 +78,7 @@ When a scenario fires, ALL valid groups (non-empty recipients + non-empty messag
 #### Queue
 - `MessageQueueManager`: thread-safe mutex-protected dual queue (primary + retry)
 - Up to 5 retries before permanent failure
-- Lazarus mode: unlimited retries
+- Lazarus mode: no retry-count limit, up to 4 hours
 
 #### Adaptive sending strategy (`AdaptiveSendController`)
 Three states:
@@ -93,9 +93,10 @@ Transitions: 3 consecutive failures → SEQUENTIAL. 5 consecutive successes → 
 
 #### Lazarus retry system
 - Activates when primary queue exhausted but failures remain
-- Infinite retry - no cap
-- 5-second pause between retry passes
-- Exits when retry queue empty AND Keep Trying = OFF
+- Keeps retrying for 4 hours after a message was queued
+- Pause between passes: 5 seconds, doubling to 5 minutes; back to 5 seconds after any success
+- Exits when the retry queue is empty or Keep Trying = OFF
+- Reminds the user to save battery, sooner and more strongly for life-threatening alerts
 
 #### SMS sending
 - Real sends: `SmsSender` via Android SmsManager
@@ -110,7 +111,7 @@ Transitions: 3 consecutive failures → SEQUENTIAL. 5 consecutive successes → 
 The user can manually trigger a send via the "Swipe to Force Send" slider.
 
 **Guards:**
-1. **Captcha**: 6-character alphanumeric OTP must be entered correctly
+1. **Captcha**: 6-character alphanumeric OTP must be entered correctly (not asked on the first Force Send)
 2. **Countdown**: 5-second countdown with cancel option
 3. **Abuse tracking**: hidden point system (see below)
 
@@ -125,7 +126,7 @@ Passive decay: −1 point every 30 seconds normally; slower at high points or af
 | Points | Restriction |
 |---|---|
 | 0 | None |
-| 1–24 | Captcha required |
+| 1–24 | Captcha required (the first Force Send, at 0 points, skips it) |
 | 25–74 | Captcha + usage warning banner |
 | 75–99 | Captcha + strong warning banner |
 | 100+ | Hard lockout (timed block) |
@@ -146,7 +147,7 @@ After sending, `SmsResponseReceiver` listens for replies within a configurable w
 
 **Phrase mapping:**
 - "safe", "ok" → 1
-- "urgent", "help", "sos" → 3
+- "urgent", "help", "sos" → 3 (unless negated: "I don't need help")
 - "keep me updated" → 2
 
 **Priority rule:** 3 overrides 2 overrides 1 - once urgent, always urgent.

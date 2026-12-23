@@ -31,6 +31,8 @@ fun StatusPopup(
     completionStats: CompletionStats? = null,
     currentMessageStatus: MessageStatus? = null,
     countdownSeconds: Int? = null,
+    batteryAdvice: String? = null,
+    onHide: () -> Unit = {},
     onCancel: () -> Unit = {},
     onDismiss: () -> Unit = {}
 ) {
@@ -264,6 +266,28 @@ fun StatusPopup(
             }
 
             Spacer(Modifier.height(20.dp))
+
+            if (isActive && batteryAdvice != null) {
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    batteryAdvice,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.error
+                )
+            }
+
+            // Retrying can take hours - the rest of the app, replies included, must stay reachable
+            if (statusIndicators.retrying) {
+                Spacer(Modifier.height(16.dp))
+                Button(
+                    onClick = onHide,
+                    modifier = Modifier.fillMaxWidth().height(56.dp),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Text("Hide - keep retrying in background")
+                }
+            }
 
             // Action button - contextual
             if (isActive) {
