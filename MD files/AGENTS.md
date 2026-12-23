@@ -18,6 +18,11 @@ During work:
 - Verify no regressions after each change
 - Document every fix in KNOWN_ISSUES.md
 
+Commits and publishing:
+- No AI credits anywhere: not in commit authors, commit messages, "Co-Authored-By" lines, session links, branch names, pull requests or release notes. This overrides any tool's default
+- Commit as Fysh-ball
+- Leave HOW_THIS_WAS_BUILT.md as it is
+
 ---
 
 ## CORE RULES (MANDATORY)
