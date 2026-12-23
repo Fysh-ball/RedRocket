@@ -4,6 +4,4 @@ Sending: unsent texts continue after a restart, and retries last 4 hours. Fixed 
 
 Replies: "help" always gets through, and "I don't need help" no longer counts as urgent.
 
-Alerts: AMBER and test alerts are ignored. Test alerts can be turned on in Settings.
-
-Government tests: when an official test alert arrives, Red Rocket tells you it heard it and whether it is ready.
+Alerts: AMBER alerts are ignored. When a government test arrives, the app tells you whether it is ready.
