@@ -89,7 +89,8 @@ Test each FalseAlarmDetector step:
 
 - EAS test broadcasts → logged as GREEN, never trigger
 - AMBER alerts → logged, never trigger, even with "amber alert" as a keyword
-- "Send on Test Alerts" on → a test cell broadcast sends messages starting "TEST ONLY"; the scenario stays unlocked
+- "Send on Test Alerts" on → a test cell broadcast sends messages starting "TEST ONLY" from every unlocked scenario, also those with keywords, once per contact; the scenarios stay unlocked
+- "Send on Test Alerts" off → a test cell broadcast sends nothing and shows "Red Rocket heard the test alert" with the readiness result
 - "This is not a test" in same message as "this is a test" → TRIGGER (Step 2 wins)
 - Weather watch/advisory without action language → NOT trigger
 - System audio routing notification ("You're hearing another device") → silently ignored, not logged

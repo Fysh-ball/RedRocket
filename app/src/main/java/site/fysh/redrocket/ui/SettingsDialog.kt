@@ -148,7 +148,7 @@ fun SettingsDialog(
                     Section("Alerts") {
                         ChoiceRow("Watch for", SENSITIVITIES, uiState.alertSensitivity, onAlertSensitivityChange)
                         SwitchRow(
-                            "Send on test alerts", "Sends real texts, marked TEST ONLY. Test alerts must be on in your phone's settings.",
+                            "Send on test alerts", "Official tests text everyone in your unlocked scenarios, marked TEST ONLY. Also turn on test alerts in your phone's settings.",
                             uiState.allowTestAlerts, onAllowTestAlertsToggle
                         )
                         SwitchRow("Watch all apps", "May cause false alarms", uiState.isWideSpreadEnabled, onWideSpreadToggle)

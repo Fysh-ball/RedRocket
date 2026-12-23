@@ -67,7 +67,8 @@ class EmergencyApp : Application() {
     lateinit var settings: AppSettings
     lateinit var abuseTracker: ForceSendAbuseTracker
 
-    @Volatile private var isDebugModeEnabled = false
+    @Volatile var isDebugModeEnabled = false
+        private set
     val appScope = CoroutineScope(
         SupervisorJob() + Dispatchers.Default +
         CoroutineExceptionHandler { _, t -> Log.e("EmergencyApp", "Unhandled exception in appScope", t) }

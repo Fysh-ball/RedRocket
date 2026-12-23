@@ -23,11 +23,14 @@ AMBER and child abduction alerts (`AMBER_PHRASES`, all supported languages) are 
 
 ### Test alerts
 
-Test alerts are blocked (Step 3) unless the user turns on "Send on Test Alerts" in Settings (off by default). Then an official test alert triggers scenarios as a real one would, except that:
+Test alerts are blocked (Step 3) unless the user turns on "Send on Test Alerts" in Settings (off by default). Then an official test alert triggers every valid, unlocked scenario, except that:
+- keywords and sensitivity are skipped, because a test never names a real danger
 - the texts start with "TEST ONLY - NOT A REAL EMERGENCY."
-- the scenario is not locked, so a real alert can follow; each scenario sends at most one test per 10 minutes
+- the scenario is not locked, so a real alert can follow; a test sends at most once per 10 minutes
 - through the notification listener, only the phone's own emergency alert apps count
 - block phrases the user wrote themselves still block
+
+When an official test alert texts no one, a notification says that Red Rocket heard it and whether a real alert would be sent (the readiness check).
 
 ---
 

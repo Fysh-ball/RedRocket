@@ -2,6 +2,19 @@
 
 ---
 
+## v2.3.0 - Government tests (2026-12-23)
+
+Not yet tested on a device.
+
+### Added
+- NotificationHelper.kt: when an official test alert arrives and no one is texted, a notification says that Red Rocket heard it and whether it is ready.
+
+### Fixed
+- EmergencyBroadcastReceiver.kt / EmergencyNotificationListener.kt: with "Send on test alerts" on, scenarios with keywords never sent, because a test names no real danger. Fix: official tests skip keywords.
+- TestAlertGate.kt: a contact in two scenarios could get the same test twice when it arrived by radio and as a notification. Fix: only one of them sends.
+
+---
+
 ## v2.3.0 - Interface (2026-12-23)
 
 Includes the two sections below. Not yet tested on a device. Colors and theme are unchanged.

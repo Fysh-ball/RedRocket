@@ -13,6 +13,7 @@ import site.fysh.redrocket.util.FalseAlarmDetector
 import site.fysh.redrocket.util.TestAlertGate
 import site.fysh.redrocket.util.RegionSettings
 import site.fysh.redrocket.utils.AppLogger
+import site.fysh.redrocket.utils.NotificationHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -142,6 +143,7 @@ class EmergencyBroadcastReceiver : BroadcastReceiver() {
                     return@launch
                 }
                 Log.i(TAG, "Evaluating ${allScenarios.size} scenario(s) against cell broadcast")
+                val isTest = FalseAlarmDetector.isTestAlert(messageBody)
 
                 // Check SEND_SMS permission before proceeding
                 if (ContextCompat.checkSelfPermission(context, android.Manifest.permission.SEND_SMS)
@@ -149,6 +151,7 @@ class EmergencyBroadcastReceiver : BroadcastReceiver() {
                     Log.e(TAG, "SEND_SMS permission revoked - cannot send emergency messages")
                     AppLogger.log(app.database, app.appScope, "permission_error",
                         "Cell broadcast received but SEND_SMS permission is revoked")
+                    if (isTest) NotificationHelper.showTestAlertHeard(app, allScenarios)
                     return@launch
                 }
 
@@ -159,7 +162,7 @@ class EmergencyBroadcastReceiver : BroadcastReceiver() {
                 val sensitivity = try { AlertSensitivity.valueOf(sensitivityStr) } catch (_: Exception) { AlertSensitivity.MEDIUM }
 
                 // Off by default. Read only for tests, so a real alert never waits for it.
-                val isTestSend = FalseAlarmDetector.isTestAlert(messageBody) &&
+                val isTestSend = isTest &&
                     withTimeoutOrNull(1_000L) { app.settings.allowTestAlerts.first() } == true
 
                 // Load user-defined block phrases (any language).
@@ -169,6 +172,7 @@ class EmergencyBroadcastReceiver : BroadcastReceiver() {
                 } ?: emptyList()
 
                 var triggeredCount = 0
+                var testClaimed = false
                 val triggeredNames = mutableListOf<String>()
                 val enqueuedPhones = mutableSetOf<String>()
                 val bodyLower = FalseAlarmDetector.normalize(messageBody)
@@ -204,14 +208,15 @@ class EmergencyBroadcastReceiver : BroadcastReceiver() {
                     //   quality is checked with FalseAlarmDetector so sensitivity controls
                     //   how broadly it fires (HIGH catches watches/advisories, LOW only
                     //   life-threatening events). Test blocks still apply here.
-                    val keywordMatches = keywords.isEmpty() ||
+                    // - Allowed test: keywords are skipped, because a test never names a real danger.
+                    val keywordMatches = keywords.isEmpty() || isTestSend ||
                         keywords.any { kw -> FalseAlarmDetector.keywordMatchesContent(kw, bodyLower) }
 
                     val shouldTrigger = when {
                         !keywordMatches -> false
                         FalseAlarmDetector.isBlockedDespiteKeywordMatch(messageBody, userBlockPhrases, isTestSend) -> false
-                        keywords.isNotEmpty() -> true  // keyword matched + not blocked = trigger
-                        else -> FalseAlarmDetector.shouldTrigger(  // no-keyword: use sensitivity
+                        keywords.isNotEmpty() && !isTestSend -> true  // keyword matched + not blocked = trigger
+                        else -> FalseAlarmDetector.shouldTrigger(  // no-keyword or test: use sensitivity
                             messageBody, emptyList(), isTrustedSource = true, sensitivity = sensitivity,
                             allowTestAlerts = isTestSend
                         )
@@ -226,7 +231,8 @@ class EmergencyBroadcastReceiver : BroadcastReceiver() {
                     // Otherwise atomically lock the scenario. If another trigger path (e.g. EmergencyNotificationListener)
                     // already locked it in a concurrent call, rowsUpdated == 0 and we skip to prevent
                     // duplicate sends to all recipients.
-                    val claimed = if (isTestSend) TestAlertGate.tryAcquire(scenario.id)
+                    if (isTestSend && !testClaimed) testClaimed = TestAlertGate.tryAcquire()
+                    val claimed = if (isTestSend) testClaimed
                         else app.database.scenarioDao().lockIfUnlocked(scenario.id) > 0
                     if (!claimed) {
                         Log.i(TAG, "Scenario '${scenario.name}' already claimed by concurrent trigger - duplicate send prevented")
@@ -271,7 +277,9 @@ class EmergencyBroadcastReceiver : BroadcastReceiver() {
                     EmergencySendingService.startService(context)
                 } else {
                     Log.i(TAG, "No scenarios triggered by this cell broadcast")
-                    if (allScenarios.isEmpty() || allScenarios.none { it.isValid() }) {
+                    if (isTest) {
+                        if (!TestAlertGate.sentRecently()) NotificationHelper.showTestAlertHeard(app, allScenarios)
+                    } else if (allScenarios.isEmpty() || allScenarios.none { it.isValid() }) {
                         val nm = context.getSystemService(android.app.NotificationManager::class.java)
                         val notif = androidx.core.app.NotificationCompat.Builder(context, "emergency_sending_channel")
                             .setSmallIcon(android.R.drawable.ic_dialog_alert)
