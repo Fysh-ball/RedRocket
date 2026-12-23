@@ -15,6 +15,7 @@ import site.fysh.redrocket.util.FalseAlarmDetector
 import site.fysh.redrocket.util.TestAlertGate
 import site.fysh.redrocket.util.RegionSettings
 import site.fysh.redrocket.utils.AppLogger
+import site.fysh.redrocket.utils.NotificationHelper
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -229,7 +230,8 @@ class EmergencyNotificationListener : NotificationListenerService() {
 
         // Off by default. Only the phone's own alert app counts: with Global Keyword Detection on,
         // a news app writing about a test must not text anyone.
-        val isTestSend = isKnownEmergencyPackage && FalseAlarmDetector.isTestAlert(content) &&
+        val isTest = isKnownEmergencyPackage && FalseAlarmDetector.isTestAlert(content)
+        val isTestSend = isTest &&
             withTimeoutOrNull(1_000L) { app.settings.allowTestAlerts.first() } == true
 
         // Load user-defined block phrases (any language).
@@ -257,11 +259,13 @@ class EmergencyNotificationListener : NotificationListenerService() {
             Log.e(TAG, "SEND_SMS permission revoked - cannot process emergency notification")
             AppLogger.log(app.database, app.appScope, "permission_error",
                 "Emergency notification received but SEND_SMS permission is revoked")
+            if (isTest) NotificationHelper.showTestAlertHeard(app, allScenarios)
             return
         }
 
         val contentLower = FalseAlarmDetector.normalize(content)
         var triggeredCount = 0
+        var testClaimed = false
         val triggeredNames = mutableListOf<String>()
         val enqueuedPhones = mutableSetOf<String>()
 
@@ -282,7 +286,8 @@ class EmergencyNotificationListener : NotificationListenerService() {
             // - Has keywords: keyword must match and not be blocked.
             // - No keywords: wildcard — FalseAlarmDetector evaluates content quality against
             //   the sensitivity threshold (HIGH = broad, LOW = life-threatening only).
-            val isMatched = if (keywords.isEmpty()) {
+            // - Allowed test: keywords are skipped, because a test never names a real danger.
+            val isMatched = if (keywords.isEmpty() || isTestSend) {
                 !FalseAlarmDetector.isBlockedDespiteKeywordMatch(content, userBlockPhrases, isTestSend) &&
                 FalseAlarmDetector.shouldTrigger(
                     content, emptyList(), isTrustedSource = true, sensitivity = sensitivity,
@@ -313,7 +318,8 @@ class EmergencyNotificationListener : NotificationListenerService() {
             // Otherwise atomically lock the scenario. If another trigger path (e.g. EmergencyBroadcastReceiver)
             // already locked it in a concurrent call, rowsUpdated == 0 and we skip to prevent
             // duplicate sends to all recipients.
-            val claimed = if (isTestSend) TestAlertGate.tryAcquire(scenario.id)
+            if (isTestSend && !testClaimed) testClaimed = TestAlertGate.tryAcquire()
+            val claimed = if (isTestSend) testClaimed
                 else app.database.scenarioDao().lockIfUnlocked(scenario.id) > 0
             if (!claimed) {
                 Log.i(TAG, "Scenario '${scenario.name}' already claimed by concurrent trigger - duplicate send prevented")
@@ -371,6 +377,7 @@ class EmergencyNotificationListener : NotificationListenerService() {
             EmergencySendingService.startService(this@EmergencyNotificationListener)
         } else {
             Log.v(TAG, "Notification from $packageName did not match any active triggers.")
+            if (isTest && !TestAlertGate.sentRecently()) NotificationHelper.showTestAlertHeard(app, allScenarios)
         }
     }
 }

@@ -81,10 +81,22 @@ class FalseAlarmDetectorTest {
     }
 
     @Test
-    fun `a test alert sends once per scenario in ten minutes`() {
-        assertTrue(TestAlertGate.tryAcquire("gate-a", 1_000_000))
-        assertFalse(TestAlertGate.tryAcquire("gate-a", 1_000_000 + 9 * 60_000))
-        assertTrue(TestAlertGate.tryAcquire("gate-b", 1_000_000))
-        assertTrue(TestAlertGate.tryAcquire("gate-a", 1_000_000 + 11 * 60_000))
+    fun `one test alert sends only once in ten minutes`() {
+        val start = 1_000_000L
+        assertFalse(TestAlertGate.sentRecently(start))
+        assertTrue(TestAlertGate.tryAcquire(start))
+        assertTrue(TestAlertGate.sentRecently(start + 1))
+        assertFalse(TestAlertGate.tryAcquire(start + 9 * 60_000))
+        assertTrue(TestAlertGate.tryAcquire(start + 11 * 60_000))
+    }
+
+    @Test
+    fun `an allowed test triggers at every sensitivity but never as an AMBER alert`() {
+        val plain = "THIS IS A TEST of the National Wireless Emergency Alert System. No action is needed."
+        AlertSensitivity.entries.forEach {
+            assertTrue(FalseAlarmDetector.shouldTrigger(plain, emptyList(), true, it, allowTestAlerts = true))
+            assertFalse(FalseAlarmDetector.shouldTrigger(plain, emptyList(), true, it))
+        }
+        assertFalse(FalseAlarmDetector.shouldTrigger("AMBER Alert. $plain", emptyList(), true, allowTestAlerts = true))
     }
 }

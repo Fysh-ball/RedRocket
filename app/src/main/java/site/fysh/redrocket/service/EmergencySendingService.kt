@@ -27,7 +27,7 @@ class EmergencySendingService : Service() {
     @Volatile private var latestStartId = 0
 
     companion object {
-        private const val CHANNEL_ID = "emergency_sending_channel"
+        const val CHANNEL_ID = "emergency_sending_channel"
         const val ACTION_STOP = "site.fysh.redrocket.STOP_SENDING"
         private const val NOTIFICATION_ID = 1
         private const val REFUSED_NOTIFICATION_ID = NOTIFICATION_ID + 2
