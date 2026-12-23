@@ -8,7 +8,7 @@ import site.fysh.redrocket.service.EmergencySendingService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.launch
 
 /**
@@ -22,7 +22,8 @@ class DebugSimulator(
 ) {
     private val simulatorScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
-    fun cancel() { simulatorScope.cancel() }
+    /** Stops a running test. The scope itself stays usable: this object outlives the ViewModel. */
+    fun cancel() { simulatorScope.coroutineContext.cancelChildren() }
 
     fun runLoadTest(recipientCount: Int, failureRate: Double) {
         mockSender.failureRate = failureRate

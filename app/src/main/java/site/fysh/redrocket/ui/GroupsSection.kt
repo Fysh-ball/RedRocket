@@ -242,7 +242,7 @@ fun GroupsSection(
                                 ) {
                                     Icon(Icons.Default.Delete, contentDescription = "Delete", tint = MaterialTheme.colorScheme.error)
                                 }
-                                IconButton(onClick = { multiSelectMode = false }) {
+                                IconButton(onClick = { multiSelectMode = false; selectedIds.clear() }) {
                                     Icon(Icons.Default.Close, contentDescription = "Exit")
                                 }
                             }

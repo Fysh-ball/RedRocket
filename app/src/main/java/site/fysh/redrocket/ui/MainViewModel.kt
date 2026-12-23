@@ -30,6 +30,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.ArrayDeque
 
@@ -109,6 +110,10 @@ class MainViewModel(
     @Volatile private var lastTestSendTime: Long = 0
     @Volatile private var cachedLastScenarioId: String? = null
     private var autoSaveJob: Job? = null
+    /** Main-thread-only: the editor holds typed changes that autoSave() has not written yet. */
+    private var hasUnsavedEdit = false
+    /** Main-thread-only: saveNow() writes still running. */
+    private var savesInFlight = 0
     private var undoTimerJob: Job? = null
     private var monitoringJob: Job? = null
 
@@ -125,7 +130,10 @@ class MainViewModel(
         }
         viewModelScope.launch {
             settings.debugEnabled.collect { debug ->
-                _uiState.update { it.copy(isDebugEnabled = debug) }
+                // Production always sends real SMS (see EmergencyApp.getActiveSmsProvider), so debug mode
+                // must never look active there: it skips the send limits and offers a load test.
+                val active = debug && !site.fysh.redrocket.BuildConfig.IS_PRODUCTION
+                _uiState.update { it.copy(isDebugEnabled = active) }
             }
         }
         viewModelScope.launch {
@@ -178,13 +186,10 @@ class MainViewModel(
             }
         }
 
-        // Cache lastScenarioId so the scenarios collector never blocks on DataStore
-        viewModelScope.launch {
-            settings.lastScenarioId.collect { cachedLastScenarioId = it }
-        }
-
         // Load scenarios from database
         viewModelScope.launch {
+            // Read once before the first emission; selectScenarioId() keeps it current afterwards.
+            if (cachedLastScenarioId == null) cachedLastScenarioId = settings.lastScenarioId.first()
             scenarioDao.getAllScenarios().collect { scenarios ->
                 if (scenarios.isEmpty()) {
                     val initialScenario = Scenario(
@@ -218,10 +223,18 @@ class MainViewModel(
 
                     val lastId = cachedLastScenarioId
                     _uiState.update { state ->
-                        val current = if (lastId != null) {
-                            migrated.find { it.id == lastId } ?: migrated.first()
+                        val stored = migrated.find { it.id == lastId } ?: migrated.first()
+                        val editing = state.currentScenario
+                        // Keep what the user is typing; take only the fields the editor does not own.
+                        val current = if (editing.id == stored.id && (hasUnsavedEdit || savesInFlight > 0)) {
+                            editing.copy(
+                                name = stored.name,
+                                isLocked = stored.isLocked,
+                                isFavorite = stored.isFavorite,
+                                orderIndex = stored.orderIndex
+                            )
                         } else {
-                            migrated.first()
+                            stored
                         }
                         state.copy(scenarios = migrated, currentScenario = current)
                     }
@@ -368,8 +381,7 @@ class MainViewModel(
             delay(delayMs)
             val scenario = scenarioDao.getScenarioById(scenarioId) ?: return@launch
             if (scenario.isLocked) {
-                val unlocked = scenario.copy(isLocked = false)
-                scenarioDao.insertScenario(unlocked)
+                scenarioDao.setLocked(scenarioId, false)
                 Log.i(TAG, "Scenario '${scenario.name}' auto-unlocked after ${delayMs / 3600000}h")
             }
         }
@@ -436,12 +448,45 @@ class MainViewModel(
 
     private fun autoSave() {
         autoSaveJob?.cancel()
+        hasUnsavedEdit = true
         autoSaveJob = viewModelScope.launch {
             delay(500)
-            val current = _uiState.value.currentScenario
-            scenarioDao.insertScenario(current)
+            scenarioDao.saveContent(_uiState.value.currentScenario)
+            hasUnsavedEdit = false
             showUndoPopup()
         }
+    }
+
+    /**
+     * Writes a pending autosave immediately. Call before the editor moves to another scenario:
+     * the autosave saves whatever is open when it fires, so the edit would otherwise be lost.
+     * Runs on appScope so it also completes when the ViewModel is being cleared.
+     */
+    private fun flushPendingEdit() {
+        if (!hasUnsavedEdit) return
+        autoSaveJob?.cancel()
+        hasUnsavedEdit = false
+        val edited = _uiState.value.currentScenario
+        app.appScope.launch { scenarioDao.saveContent(edited) }
+    }
+
+    /** Saves the editor's scenario right away. Includes, and so replaces, any pending autosave. */
+    private fun saveNow(updated: Scenario) {
+        autoSaveJob?.cancel()
+        hasUnsavedEdit = false
+        savesInFlight++
+        viewModelScope.launch {
+            try {
+                scenarioDao.saveContent(updated)
+            } finally {
+                savesInFlight--
+            }
+        }
+    }
+
+    private suspend fun selectScenarioId(id: String) {
+        cachedLastScenarioId = id
+        settings.setLastScenarioId(id)
     }
 
     private fun showUndoPopup() {
@@ -471,11 +516,11 @@ class MainViewModel(
     // --- Scenario & Content Actions ---
 
     fun onScenarioSelected(scenario: Scenario) {
+        if (scenario.id == _uiState.value.currentScenario.id) return
+        flushPendingEdit()
         undoStack.clear()
         _uiState.update { it.copy(currentScenario = scenario, showUndoPopup = false) }
-        viewModelScope.launch {
-            settings.setLastScenarioId(scenario.id)
-        }
+        viewModelScope.launch { selectScenarioId(scenario.id) }
     }
 
     fun onMessageChange(newMessage: String) {
@@ -500,23 +545,15 @@ class MainViewModel(
 
     fun onToggleFavorite(scenarioId: String) {
         viewModelScope.launch {
-            val scenario = scenarioDao.getScenarioById(scenarioId)
-            scenario?.let {
-                val updated = it.copy(isFavorite = !it.isFavorite)
-                scenarioDao.insertScenario(updated)
-            }
+            scenarioDao.toggleFavorite(scenarioId)
         }
     }
 
     fun onRenameScenario(scenarioId: String, newName: String) {
         viewModelScope.launch {
-            val scenario = scenarioDao.getScenarioById(scenarioId)
-            scenario?.let { s ->
-                val updated = s.copy(name = newName)
-                scenarioDao.insertScenario(updated)
-                if (_uiState.value.currentScenario.id == scenarioId) {
-                    _uiState.update { it.copy(currentScenario = updated) }
-                }
+            scenarioDao.rename(scenarioId, newName)
+            if (_uiState.value.currentScenario.id == scenarioId) {
+                _uiState.update { it.copy(currentScenario = it.currentScenario.copy(name = newName)) }
             }
         }
     }
@@ -527,6 +564,12 @@ class MainViewModel(
                 _uiState.value.scenarios.find { id == it.id }?.isFavorite == false
             }
             if (validIds.isEmpty()) return@launch
+            if (_uiState.value.currentScenario.id in validIds) {
+                autoSaveJob?.cancel()
+                hasUnsavedEdit = false
+                undoStack.clear()  // undo would otherwise bring the deleted scenario back on screen
+                _uiState.update { it.copy(showUndoPopup = false) }
+            }
             app.database.withTransaction {
                 responseRecordDao.clearResponsesForScenarios(validIds)
                 app.database.pendingMessageDao().deleteByScenarioIds(validIds)
@@ -536,30 +579,33 @@ class MainViewModel(
     }
 
     fun onAddScenario() {
+        flushPendingEdit()
+        undoStack.clear()
         viewModelScope.launch {
-            val newScenario = Scenario(
+            createAndSelectScenario(Scenario(
                 name = "New Scenario",
                 message = "",
                 description = "",
                 orderIndex = _uiState.value.scenarios.size,
                 groups = listOf(Group(name = "Default"))
-            )
-            // Cache the new ID before the insert so the getAllScenarios() Flow collector
-            // picks up the correct scenario when it emits in response to the insert.
-            // Without this, the collector would still see the old cachedLastScenarioId and
-            // select a different scenario, which our subsequent update() would then race against.
-            cachedLastScenarioId = newScenario.id
-            scenarioDao.insertScenario(newScenario)
-            _uiState.update { it.copy(currentScenario = newScenario) }
-            settings.setLastScenarioId(newScenario.id)
+            ))
         }
+    }
+
+    private suspend fun createAndSelectScenario(newScenario: Scenario) {
+        // Cache the new ID before the insert so the getAllScenarios() Flow collector
+        // picks up the correct scenario when it emits in response to the insert.
+        // Without this, the collector would still see the old cachedLastScenarioId and
+        // select a different scenario, which our subsequent update() would then race against.
+        cachedLastScenarioId = newScenario.id
+        _uiState.update { it.copy(currentScenario = newScenario, showUndoPopup = false) }
+        scenarioDao.insertScenario(newScenario)
+        settings.setLastScenarioId(newScenario.id)
     }
 
     fun onScenariosReordered(reorderedScenarios: List<Scenario>) {
         viewModelScope.launch {
-            reorderedScenarios.forEachIndexed { index, scenario ->
-                scenarioDao.insertScenario(scenario.copy(orderIndex = index))
-            }
+            scenarioDao.saveOrder(reorderedScenarios.map { it.id })
         }
     }
 
@@ -570,7 +616,7 @@ class MainViewModel(
         val newGroup = Group(name = "Group ${current.groups.size + 1}")
         val updated = current.copy(groups = current.groups + newGroup)
         _uiState.update { it.copy(currentScenario = updated) }
-        viewModelScope.launch { scenarioDao.insertScenario(updated) }
+        saveNow(updated)
     }
 
     fun onDeleteGroup(groupId: String) {
@@ -582,7 +628,7 @@ class MainViewModel(
         if (undoStack.size > 50) undoStack.removeFirst()
         val updated = current.copy(groups = current.groups.filter { it.id != groupId })
         _uiState.update { it.copy(currentScenario = updated) }
-        viewModelScope.launch { scenarioDao.insertScenario(updated) }
+        saveNow(updated)
         showUndoPopup()
     }
 
@@ -598,7 +644,7 @@ class MainViewModel(
         if (undoStack.size > 50) undoStack.removeFirst()
         val updated = current.copy(groups = remaining)
         _uiState.update { it.copy(currentScenario = updated) }
-        viewModelScope.launch { scenarioDao.insertScenario(updated) }
+        saveNow(updated)
         showUndoPopup()
     }
 
@@ -608,7 +654,7 @@ class MainViewModel(
             groups = current.groups.map { if (it.id == groupId) it.copy(isFavorite = !it.isFavorite) else it }
         )
         _uiState.update { it.copy(currentScenario = updated) }
-        viewModelScope.launch { scenarioDao.insertScenario(updated) }
+        saveNow(updated)
     }
 
     fun onGroupsReordered(groups: List<Group>) {
@@ -616,7 +662,7 @@ class MainViewModel(
         if (groups.size != current.groups.size) return  // Stale reorder from mid-drag DB update
         val updated = current.copy(groups = groups)
         _uiState.update { it.copy(currentScenario = updated) }
-        viewModelScope.launch { scenarioDao.insertScenario(updated) }
+        saveNow(updated)
     }
 
     fun onRenameGroup(groupId: String, newName: String) {
@@ -625,7 +671,7 @@ class MainViewModel(
             groups = current.groups.map { if (it.id == groupId) it.copy(name = newName) else it }
         )
         _uiState.update { it.copy(currentScenario = updated) }
-        viewModelScope.launch { scenarioDao.insertScenario(updated) }
+        saveNow(updated)
     }
 
     fun onAddRecipientsToGroup(groupId: String, recipients: List<Recipient>) {
@@ -746,10 +792,16 @@ class MainViewModel(
     fun onUndo() {
         if (undoStack.isNotEmpty()) {
             val previous = undoStack.removeLast()
-            _uiState.update { it.copy(currentScenario = previous, showUndoPopup = false) }
-            viewModelScope.launch {
-                scenarioDao.insertScenario(previous)
-            }
+            // Undo restores content only: a lock, star or rename made since the edit stays as it is.
+            val current = _uiState.value.currentScenario
+            val restored = previous.copy(
+                name = current.name,
+                isLocked = current.isLocked,
+                isFavorite = current.isFavorite,
+                orderIndex = current.orderIndex
+            )
+            _uiState.update { it.copy(currentScenario = restored, showUndoPopup = false) }
+            saveNow(restored)
         }
     }
 
@@ -758,10 +810,6 @@ class MainViewModel(
         // Cancel current monitoring first to stop it from fighting the state reset
         monitoringJob?.cancel()
         monitoringJob = null
-        viewModelScope.launch {
-            queueManager.hardReset()
-        }
-        EmergencySendingService.stopService(app)
         sendStartTime = 0L
         _uiState.update {
             it.copy(
@@ -778,8 +826,12 @@ class MainViewModel(
                 lastSendCompletedAt = System.currentTimeMillis()
             )
         }
-        // Restart monitoring so the next send is tracked correctly
-        startMonitoring()
+        viewModelScope.launch {
+            // Never a hard reset here: a second alert may have queued messages while this popup was
+            // open, and closing it must not cancel them. The service stops itself when it is done.
+            queueManager.resetIfIdle()
+            startMonitoring()  // tracks the next send, or the one already running
+        }
     }
 
     // --- Manual Send & Security ---
@@ -845,7 +897,13 @@ class MainViewModel(
 
         _uiState.update { it.copy(isManualCountdownActive = true, errorMessage = null, showManualSendDialog = false) }
 
-        val allScenarios = _uiState.value.scenarios
+        // Send what is on screen: write a pending edit first, then read the stored scenarios.
+        if (hasUnsavedEdit) {
+            autoSaveJob?.cancel()
+            hasUnsavedEdit = false
+            scenarioDao.saveContent(_uiState.value.currentScenario)
+        }
+        val allScenarios = scenarioDao.getAllScenariosOnce()
         val validScenarios = allScenarios.filter { it.isValid() && !it.isLocked }
         val totalRecipients = validScenarios.sumOf { it.allRecipients().size }
 
@@ -880,9 +938,8 @@ class MainViewModel(
                     // before enqueuing, preventing the race window (BUG-013).
                     // Update UI state for any scenarios that were locked.
                     for (scenario in validScenarios) {
-                        val locked = scenario.copy(isLocked = true)
                         if (_uiState.value.currentScenario.id == scenario.id) {
-                            _uiState.update { state -> state.copy(currentScenario = locked) }
+                            _uiState.update { state -> state.copy(currentScenario = state.currentScenario.copy(isLocked = true)) }
                         }
                         scheduleAutoUnlock(scenario.id)
                     }
@@ -932,21 +989,11 @@ class MainViewModel(
         viewModelScope.launch {
             val scenario = scenarioDao.getScenarioById(scenarioId)
             scenario?.let {
-                if (it.isLocked) {
-                    // Immediate unlock - no countdown delay
-                    val unlocked = it.copy(isLocked = false)
-                    scenarioDao.insertScenario(unlocked)
-                    Log.i(TAG, "[LOCKOUT] Scenario '${it.name}' UNLOCKED by user.")
-                    if (_uiState.value.currentScenario.id == scenarioId) {
-                        _uiState.update { state -> state.copy(currentScenario = unlocked) }
-                    }
-                } else {
-                    val locked = it.copy(isLocked = true)
-                    scenarioDao.insertScenario(locked)
-                    Log.i(TAG, "[LOCKOUT] Scenario '${it.name}' (id=$scenarioId) LOCKED by user.")
-                    if (_uiState.value.currentScenario.id == scenarioId) {
-                        _uiState.update { state -> state.copy(currentScenario = locked) }
-                    }
+                val lock = !it.isLocked
+                scenarioDao.setLocked(scenarioId, lock)
+                Log.i(TAG, "[LOCKOUT] Scenario '${it.name}' ${if (lock) "LOCKED" else "UNLOCKED"} by user.")
+                if (_uiState.value.currentScenario.id == scenarioId) {
+                    _uiState.update { state -> state.copy(currentScenario = state.currentScenario.copy(isLocked = lock)) }
                 }
             }
         }
@@ -1010,6 +1057,10 @@ class MainViewModel(
     // --- Settings & Debugging ---
 
     fun toggleDebug(enabled: Boolean) {
+        if (enabled && site.fysh.redrocket.BuildConfig.IS_PRODUCTION) {
+            _uiState.update { it.copy(userMessage = "Debug mode is only available in development builds") }
+            return
+        }
         viewModelScope.launch {
             settings.setDebugEnabled(enabled)
             NotificationHelper.showDebugModeNotification(app, enabled)
@@ -1029,6 +1080,12 @@ class MainViewModel(
     }
 
     fun runDebugSimulation(count: Int, failureRate: Double) {
+        // The load test clears the queue and sends to invented numbers: never with the real sender,
+        // and never over a send in progress.
+        if (!_uiState.value.isDebugEnabled || _uiState.value.isSending) {
+            _uiState.update { it.copy(userMessage = "Load test needs debug mode on and no send in progress") }
+            return
+        }
         viewModelScope.launch {
             _uiState.update { it.copy(isSending = true, totalCount = count) }
             try {
@@ -1168,22 +1225,28 @@ class MainViewModel(
     // --- Tutorial ---
 
     fun startTutorial() {
-        // Build cleared scenario synchronously - avoids race where the coroutine's
-        // _uiState.update fires AFTER the user has already added keywords in step 2.
+        flushPendingEdit()
+        undoStack.clear()
         val scenario = _uiState.value.currentScenario
-        val initialName = scenario.name
-        val cleared = scenario.copy(
-            description = "",
-            groups = scenario.groups.map { it.copy(name = "Default", message = "", recipients = emptyList()) }
-        )
+        // The tutorial needs an empty scenario to practise on. Never empty one that is in use:
+        // replaying the tutorial from the manual used to erase its keywords, messages and contacts.
+        val isInUse = scenario.description.isNotBlank() ||
+            scenario.groups.any { it.message.isNotBlank() || it.recipients.isNotEmpty() }
+        val practice = if (isInUse) {
+            Scenario(
+                name = "New Scenario",
+                orderIndex = _uiState.value.scenarios.size,
+                groups = listOf(Group(name = "Default"))
+            )
+        } else {
+            scenario
+        }
         _uiState.update { it.copy(
             showTutorial = true,
             tutorialStep = 0,
-            tutorialInitialScenarioName = initialName,
-            currentScenario = cleared
+            tutorialInitialScenarioName = practice.name
         ) }
-        // Persist to DB in the background - UI already reflects the cleared state above.
-        viewModelScope.launch { scenarioDao.insertScenario(cleared) }
+        if (isInUse) viewModelScope.launch { createAndSelectScenario(practice) }
     }
 
     fun dismissTutorial() {
@@ -1317,25 +1380,26 @@ class MainViewModel(
                 val scenarios = backup?.scenarios.orEmpty().map { s ->
                     s.copy(
                         id = UUID.randomUUID().toString(),
+                        isLocked = false,  // a lock from the old device would silently block sending here
+                        recipients = s.recipients.orEmpty(),
                         name = s.name ?: "Imported Scenario",
                         description = s.description ?: "",
                         message = s.message ?: "",
                         groups = s.groups.orEmpty().map { g ->
                             g.copy(
+                                id = g.id ?: UUID.randomUUID().toString(),
                                 name = g.name ?: "Group",
                                 message = g.message ?: "",
                                 recipients = g.recipients.orEmpty().filter { r ->
-                                    val digits = r.phoneNumber.count { it.isDigit() }
+                                    val digits = r.phoneNumber.orEmpty().count { it.isDigit() }
                                     digits in 7..15
-                                }
+                                }.map { r -> r.copy(name = r.name ?: r.phoneNumber) }
                             )
                         }
                     )
                 }
                 val blockPhrases = backup?.blockPhrases.orEmpty()
-                if ((backup?.version ?: 0) > BACKUP_CURRENT_VERSION) {
-                    _uiState.update { it.copy(userMessage = "Backup was created by a newer version of Red Rocket. Import may be incomplete.") }
-                }
+                val isNewerBackup = (backup?.version ?: 0) > BACKUP_CURRENT_VERSION
                 app.database.withTransaction {
                     app.database.scenarioDao().insertScenarios(scenarios)
                     val existingPhrases = app.database.blockPhraseDao().getAllOnce().map { it.phrase }.toSet()
@@ -1353,10 +1417,15 @@ class MainViewModel(
                     s.userRegion?.let { RegionSettings.setUserRegion(app, it) }
                 }
                 if (scenarios.isNotEmpty()) {
-                    settings.setLastScenarioId(scenarios.first().id)
-                    _uiState.update { it.copy(currentScenario = scenarios.first()) }
+                    withContext(Dispatchers.Main) {
+                        flushPendingEdit()
+                        undoStack.clear()
+                        _uiState.update { it.copy(currentScenario = scenarios.first(), showUndoPopup = false) }
+                        selectScenarioId(scenarios.first().id)
+                    }
                 }
-                _uiState.update { it.copy(userMessage = "Imported ${scenarios.size} scenario(s)") }
+                val note = if (isNewerBackup) ". This backup is from a newer version of Red Rocket, so some of it may be missing." else ""
+                _uiState.update { it.copy(userMessage = "Imported ${scenarios.size} scenario(s)$note") }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -1373,7 +1442,7 @@ class MainViewModel(
             return
         }
         viewModelScope.launch {
-            if (_uiState.value.isSending) {
+            if (_uiState.value.isSending || !queueManager.isEmpty()) {
                 _uiState.update { it.copy(userMessage = "Cannot send test while an emergency send is active.") }
                 return@launch
             }
@@ -1399,7 +1468,7 @@ class MainViewModel(
             app.queueManager.clearQueue()
             app.queueManager.enqueueScenario(listOf(recipient), message, "test-send-${UUID.randomUUID()}")
             EmergencySendingService.startService(app)
-            AppLogger.log(app.database, app.appScope, "test_send", "Test message sent to $normalized")
+            AppLogger.log(app.database, app.appScope, "test_send", "Test message sent to ...${normalized.takeLast(4)}")
         }
     }
 
@@ -1430,6 +1499,7 @@ class MainViewModel(
 
     override fun onCleared() {
         super.onCleared()
+        flushPendingEdit()
         debugSimulator.cancel()
     }
 }

@@ -11,7 +11,7 @@ object PermissionUtils {
         if (!TextUtils.isEmpty(flat)) {
             val names = flat.split(":")
             for (name in names) {
-                if (name.contains(pkgName)) {
+                if (name.startsWith("$pkgName/")) {
                     return true
                 }
             }

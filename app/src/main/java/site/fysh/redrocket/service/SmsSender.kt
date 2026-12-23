@@ -86,6 +86,7 @@ class SmsSender(
                 Log.i(TAG, "Sending SMS to ${maskPhone(task.recipient.phoneNumber)} (${parts.size} part(s), ${fullMessage.length} chars)")
             }
 
+            SmsDeliveryReceiver.lastErrorType = 0  // a timeout must not reuse an old "radio off" result
             val success = sendWithConfirmation(sm, task.recipient.phoneNumber, fullMessage, parts)
 
             if (success) {

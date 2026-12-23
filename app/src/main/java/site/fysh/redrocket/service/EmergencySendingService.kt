@@ -11,6 +11,7 @@ import site.fysh.redrocket.model.SendState
 import site.fysh.redrocket.queue.MessageStatus
 import site.fysh.redrocket.queue.QueueStatus
 import kotlinx.coroutines.*
+import site.fysh.redrocket.utils.AppLogger
 
 class EmergencySendingService : Service() {
 
@@ -19,18 +20,70 @@ class EmergencySendingService : Service() {
     @Volatile private var processingJob: Job? = null
     @Volatile private var notificationJob: Job? = null
 
-    private val NOTIFICATION_ID = 1
-    private val CHANNEL_ID = "emergency_sending_channel"
+    /** Newest startId delivered - see stopSelfResult() use in processQueue(). */
+    @Volatile private var latestStartId = 0
 
     companion object {
+        private const val CHANNEL_ID = "emergency_sending_channel"
         const val ACTION_STOP = "site.fysh.redrocket.STOP_SENDING"
+        private const val NOTIFICATION_ID = 1
         @Volatile var isRunning = false
             private set
 
         fun startService(context: Context) {
             Log.d("EmergencySendingService", "Requesting service start")
             val intent = Intent(context, EmergencySendingService::class.java)
-            context.startForegroundService(intent)
+            try {
+                context.startForegroundService(intent)
+            } catch (e: Exception) {
+                // Android 12+ can refuse a foreground start from the background (no battery-optimization
+                // exemption). The messages are already queued and the scenario locked, so failing quietly
+                // here would mean nobody is contacted. Starting from a notification tap is always allowed.
+                Log.e("EmergencySendingService", "Foreground service start refused", e)
+                notifyStartRefused(context, intent)
+            }
+        }
+
+        private fun notifyStartRefused(context: Context, startIntent: Intent) {
+            (context.applicationContext as? EmergencyApp)?.let { app ->
+                AppLogger.log(app.database, app.appScope, "send_blocked",
+                    "Android blocked background sending - messages are queued. Allow unrestricted battery use for Red Rocket.")
+            }
+            try {
+                val tapToSend = PendingIntent.getForegroundService(
+                    context, 3, startIntent,
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+                )
+                val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+                    .setContentTitle("Emergency messages NOT sent yet")
+                    .setContentText("Android blocked sending. Tap here to send now.")
+                    .setSmallIcon(android.R.drawable.ic_dialog_alert)
+                    .setPriority(NotificationCompat.PRIORITY_MAX)
+                    .setCategory(NotificationCompat.CATEGORY_ALARM)
+                    .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                    .setAutoCancel(true)
+                    .setContentIntent(tapToSend)
+                    .build()
+                context.getSystemService(NotificationManager::class.java)
+                    ?.notify(NOTIFICATION_ID + 2, notification)
+            } catch (e: Exception) {
+                Log.e("EmergencySendingService", "Could not show the send-blocked notification", e)
+            }
+        }
+
+        /** Called once from EmergencyApp: receivers post to this channel before the service ever runs. */
+        fun ensureChannel(context: Context) {
+            val channel = NotificationChannel(
+                CHANNEL_ID,
+                "Emergency Operations",
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = "Real-time status of emergency alerts and message transmission."
+                setShowBadge(true)
+                enableVibration(true)
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+            }
+            context.getSystemService(NotificationManager::class.java)?.createNotificationChannel(channel)
         }
 
         fun stopService(context: Context) {
@@ -42,14 +95,22 @@ class EmergencySendingService : Service() {
     override fun onCreate() {
         super.onCreate()
         isRunning = true
-        createNotificationChannel()
+        ensureChannel(this)
+        EmergencyWidget.pushUpdate(this)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         // Must call startForeground on ALL code paths before any branching - Android 12+ requirement.
         // A RemoteServiceException crash occurs if startForeground is not called promptly.
         val notification = createNotification("Emergency Message System Active", null, null)
-        startForeground(NOTIFICATION_ID, notification)
+        latestStartId = startId
+        try {
+            startForeground(NOTIFICATION_ID, notification)
+        } catch (e: Exception) {
+            // A START_STICKY restart happens in the background, where Android 12+ may refuse this.
+            // Keep going: sending without foreground priority beats crashing with messages queued.
+            Log.e(TAG, "startForeground refused - continuing without foreground priority", e)
+        }
 
         // On START_STICKY restart after process death, onDestroy() was called which cancelled
         // serviceScope. Launching on a cancelled scope throws JobCancellationException silently,
@@ -65,7 +126,7 @@ class EmergencySendingService : Service() {
             val app = application as EmergencyApp
             serviceScope.launch {
                 app.queueManager.clearQueue()
-                stopSelf()
+                stopSelfResult(startId)  // a newer send that arrived meanwhile keeps the service alive
             }
             return START_NOT_STICKY
         }
@@ -128,8 +189,7 @@ class EmergencySendingService : Service() {
         Log.i(TAG, "processQueue starting - primary=${initStatus.primarySize} retry=${initStatus.retrySize} total=${initStatus.totalEnqueued} (waited ${waitMs}ms)")
         if (initStatus.primarySize == 0 && initStatus.retrySize == 0 && initStatus.totalEnqueued == 0) {
             Log.w(TAG, "Queue is empty after 2s wait - stopping service")
-            stopSelf()
-            return
+            if (stopSelfResult(latestStartId)) return
         }
         Log.d(TAG, "Starting queue processing loop")
         while (serviceScope.isActive) {
@@ -181,6 +241,13 @@ class EmergencySendingService : Service() {
                     Log.i(TAG, "All ${status.totalEnqueued} messages processed. Service stopping.")
                     app.queueManager.updateCurrentMessageStatus(null)
 
+                    // False when another start arrived after this batch was counted. Stopping anyway
+                    // would destroy the service under the new messages.
+                    if (!stopSelfResult(latestStartId)) {
+                        delay(100)
+                        continue
+                    }
+
                     // Fire a separate completion notification so the user is notified even when backgrounded
                     val completionText = "${status.successCount} delivered, ${status.failedCount} failed"
                     val openPi = PendingIntent.getActivity(
@@ -200,7 +267,6 @@ class EmergencySendingService : Service() {
                     getSystemService(NotificationManager::class.java)
                         ?.notify(NOTIFICATION_ID + 1, completionNotif)
 
-                    stopSelf()
                     break
                 }
 
@@ -281,18 +347,13 @@ class EmergencySendingService : Service() {
         getSystemService(NotificationManager::class.java)?.notify(NOTIFICATION_ID, notification)
     }
 
-    private fun createNotificationChannel() {
-        val channel = NotificationChannel(
-            CHANNEL_ID,
-            "Emergency Operations",
-            NotificationManager.IMPORTANCE_HIGH
-        ).apply {
-            description = "Real-time status of emergency alerts and message transmission."
-            setShowBadge(true)
-            enableVibration(true)
-            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
-        }
-        getSystemService(NotificationManager::class.java)?.createNotificationChannel(channel)
+    /** Android 15+ limits dataSync services to 6 hours a day and crashes the app if this is ignored. */
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        Log.e(TAG, "Foreground service time limit reached - stopping")
+        val app = application as EmergencyApp
+        AppLogger.log(app.database, app.appScope, "send_blocked",
+            "Android stopped sending: daily background time limit reached. Unsent messages stay queued.")
+        stopSelf()
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -308,6 +369,7 @@ class EmergencySendingService : Service() {
         SmsDeliveryReceiver.pendingSent.clear()
         getSystemService(NotificationManager::class.java)?.cancel(NOTIFICATION_ID)
         stopForeground(STOP_FOREGROUND_REMOVE)
+        EmergencyWidget.pushUpdate(this)
         super.onDestroy()
     }
 }

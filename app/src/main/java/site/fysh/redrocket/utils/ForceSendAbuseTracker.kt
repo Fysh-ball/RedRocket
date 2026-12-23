@@ -133,6 +133,7 @@ class ForceSendAbuseTracker(context: Context) {
     fun useOverride(): Boolean {
         if (overrideUsed) return false
         if (!isLocked()) return false
+        if (lockoutCount > 1) return false  // first lockout only
         overrideUsed = true
         lockoutEndTime = 0L  // Reset lockout timer
         persistState()
@@ -174,9 +175,13 @@ class ForceSendAbuseTracker(context: Context) {
                 overrideUsed = false  // Reset override availability
                 Log.i(TAG, "Extended slow decay complete - normal status restored.")
             }
+            // Keep the part of the interval that has not earned a point yet. Resetting to `now` on every
+            // call meant that merely checking the level more often than the interval stopped all decay.
+            lastDecayTime = if (points == 0) now else lastDecayTime + pointsToRemove * decayIntervalMs
             persistState()
+        } else if (points == 0) {
+            lastDecayTime = now
         }
-        lastDecayTime = now
     }
 
     /**

@@ -18,6 +18,32 @@ Tracks known bugs, edge cases, and unresolved issues.
 
 ## FIXED ISSUES (pending stable confirmation)
 
+- **[CRITICAL] MessageQueueManager.kt - messages already in memory were loaded again from disk when the service started, so contacts were texted twice** → rows already in memory are skipped (`knownRowIds` + `persistMutex`)
+- **[CRITICAL] MessageQueueManager.kt - a message in flight when the user pressed Stop went back into the queue and sending resumed** → tasks carry a `generation`; results from before a Stop are dropped
+- **[CRITICAL] AppDatabase.kt - MIGRATION_11_12 failed for anyone with a duplicated block phrase, so the database could not open** → duplicates are deleted before the unique index is created
+- **[CRITICAL] SmsResponseReceiver.kt - reactions to, and quotes of, our own alert ("3 = EMERGENCY") were recorded as an urgent reply** → `parseResponseCode` ignores our own text; it also handles negations ("not in danger" = 1, "not safe" = 3) and stray digits ("need help, 2 people hurt" = 3, was 2)
+- **[CRITICAL] PhoneUtils.kt - replies were not matched to contacts saved in domestic format outside US/CA/GB/AU/NZ/IN** → `DIAL_PLANS` table; domestic and +CC spellings now normalize to the same number
+- **[CRITICAL] EmergencySendingService.kt - a send that arrived while the service was shutting down was lost** → `stopSelfResult(latestStartId)`
+- **[CRITICAL] EmergencySendingService.kt - if Android refused the foreground start, nothing was sent and the user was not told** → a "messages NOT sent yet, tap to send" notification is shown and `send_blocked` is logged; `onTimeout` handled
+- **[CRITICAL] FalseAlarmDetector.kt - phrases with й/ё/ї/Turkish ı never matched because only the alert text was normalized** → phrase lists are normalized too; step order unchanged
+- **[HIGH] FalseAlarmDetector.kt - "latest" was read as "test" and could suppress a real alert** → short words match on word boundaries
+- **[HIGH] MainViewModel.kt - a stale copy in the editor could overwrite the lock set by an alert; edits were lost when switching scenario, closing the app or sending** → content-only saves (`ScenarioDao.saveContent`) and `flushPendingEdit()`
+- **[HIGH] MainViewModel.kt - dismissing the "Send Complete" popup wiped the queue of a second alert** → the queue is only reset when idle (`resetIfIdle`)
+- **[HIGH] MainViewModel.kt - a test message could clear real messages still queued from an alert** → test send is refused while the queue is not empty
+- **[HIGH] MainViewModel.kt - replaying the tutorial erased the scenario in use** → it creates a new blank scenario instead
+- **[HIGH] EmergencyBroadcastReceiver.kt - `pendingResult.finish()` could run twice and crash the receiver** → one `finish()`, in `finally`
+- **[HIGH] ForceSendAbuseTracker.kt - points stopped decaying while the app was open; the override could be used after the first lockout** → the partial interval is kept; `useOverride()` refuses when `lockoutCount > 1`
+- **[HIGH] ResponseDashboard.kt - the same person saved as "07…" and "+44 7…" appeared as two rows, and an urgent reply showed on only one** → region-aware matching, as in the receiver
+- **[MEDIUM] RecipientsInput.kt - Select All while searching silently unticked contacts chosen earlier** → only the contacts on screen are changed
+- **[MEDIUM] GroupsSection.kt / ScenarioDropdown.kt - leaving multi-select with X kept the old ticks, so the next multi-select delete could remove items the user had not picked** → ticks are cleared on X
+- **[MEDIUM] ManualSendGuard.kt / RecipientsInput.kt / receivers - duplicate checks ignored the region** → region-aware `normalizePhone` everywhere; the countdown is a true 5 seconds
+- **[MEDIUM] EmergencyNotificationListener.kt - waiting for location enrichment could stall an alert; expanded notification text was not read** → 3s limit; `EXTRA_BIG_TEXT` is read
+- **[MEDIUM] SmsSender.kt - a radio error from an earlier message was blamed on the next one** → `lastErrorType` is reset before each send
+- **[MEDIUM] MainViewModel.kt - debug mode could be switched on in production, showing "messages will NOT be sent" while real SMS were sent** → debug mode is refused and ignored in production
+- **[MEDIUM] MainViewModel.kt / Converters.kt - importing a backup with missing fields could crash, and imported scenarios could arrive locked** → null-safe import; locks cleared on import
+- **[LOW] DebugSimulator.kt / MockSmsSender.kt / PermissionUtils.kt - the simulator could not run again after a cancel; full phone numbers in logs; the .dev app satisfied the production permission check** → `cancelChildren()`; masked numbers; exact package match
+- **[LOW] app/build.gradle.kts - a fresh clone without signing variables could not build** → `storeFile` is only set when KEYSTORE_PATH exists
+
 - **[CRITICAL] ResponseRecordDao.kt - `getLatestResponsePerRecipient` returned ALL records, not one per recipient** → query rewritten using `SELECT MAX(id) ... GROUP BY phoneNumber` subquery; response dashboard no longer shows duplicate rows for contacts who replied multiple times within the listen window
 - **[CRITICAL] Converters.kt - `toRecipientList()` / `toGroupList()` returned null on null DB column** → return type changed from `List<T>?` to `List<T>`; null input now returns `emptyList()` instead of null, preventing NPE when Room maps the result to a non-null field
 - **[CRITICAL] ContactSendHistoryDao.kt - read-then-write race in `recordSend()`** → replaced read-modify-write `@Transaction` with insert-then-increment pattern: `insertIfAbsent()` (`IGNORE` on conflict) followed by `incrementCount()` SQL update; concurrent calls can no longer both insert `sendCount = 1`

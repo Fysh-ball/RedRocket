@@ -1,0 +1,51 @@
+package site.fysh.redrocket.util
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class FalseAlarmDetectorTest {
+
+    private fun fires(text: String, trusted: Boolean = true) =
+        FalseAlarmDetector.shouldTrigger(text, emptyList(), isTrustedSource = trusted)
+
+    @Test
+    fun `real warnings trigger`() {
+        listOf(
+            "Tornado warning in this area until 5 PM. Take shelter now.",
+            "Emergency alert: Flash flood warning. Evacuate immediately."
+        ).forEach { assertTrue(it, fires(it)) }
+    }
+
+    @Test
+    fun `tests and small talk do not trigger`() {
+        assertFalse(fires("This is a test of the emergency alert system. No action is required."))
+        assertFalse(fires("Your parcel will be delivered this afternoon", trusted = false))
+    }
+
+    /** normalize() strips accents, so phrases written with й, ё, ї or dotless ı never matched. */
+    @Test
+    fun `keywords survive accent stripping`() {
+        fun hit(keyword: String, text: String) = assertTrue(
+            keyword,
+            FalseAlarmDetector.keywordMatchesContent(FalseAlarmDetector.normalize(keyword), FalseAlarmDetector.normalize(text))
+        )
+        hit("сильный пожар", "Внимание! Сильный пожар в городе")
+        hit("yangın", "Dikkat: YANGIN bölgesi")
+        hit("地震", "緊急地震速報です強い揺れに警戒")
+    }
+
+    @Test
+    fun `short keywords do not match inside other words`() {
+        fun match(k: String, t: String) = FalseAlarmDetector.keywordMatchesContent(k, FalseAlarmDetector.normalize(t))
+        assertFalse(match("fire", "You were fired from the group"))
+        assertTrue(match("fire", "Fire, evacuate"))
+    }
+
+    @Test
+    fun `latest is not read as test`() {
+        val base = "Severe weather advisory for your county, heavy rain expected"
+        assertEquals(fires("$base. Get the news"), fires("$base. Get the latest"))
+    }
+}

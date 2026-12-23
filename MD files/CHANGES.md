@@ -2,6 +2,45 @@
 
 ---
 
+## Unreleased - Second full audit (2026-12-23)
+
+Fixes only, no new features. Not yet tested on a device. Unit tests added for the queue, reply parsing, phone matching, false alarm detection and abuse tracking.
+
+### CRITICAL
+- MessageQueueManager.kt: messages already in memory were loaded again from disk when the service started, so contacts were texted twice. Fix: rows already in memory are skipped (`knownRowIds` + `persistMutex`).
+- MessageQueueManager.kt: a message in flight when the user pressed Stop went back into the queue and sending resumed. Fix: tasks carry a `generation`; results from before a Stop are dropped.
+- AppDatabase.kt: MIGRATION_11_12 failed for anyone with a duplicated block phrase, so the database could not open. Fix: duplicates are deleted before the unique index is created.
+- SmsResponseReceiver.kt: reactions to, and quotes of, our own alert ("3 = EMERGENCY") were recorded as an urgent reply. Fix: `parseResponseCode` ignores our own text; it also handles negations ("not in danger" = 1, "not safe" = 3) and stray digits ("need help, 2 people hurt" = 3, was 2).
+- PhoneUtils.kt: replies were not matched to contacts saved in domestic format outside US/CA/GB/AU/NZ/IN. Fix: `DIAL_PLANS` table; domestic and +CC spellings now normalize to the same number.
+- EmergencySendingService.kt: a send that arrived while the service was shutting down was lost. Fix: `stopSelfResult(latestStartId)`.
+- EmergencySendingService.kt: if Android refused the foreground start, nothing was sent and the user was not told. Fix: a "messages NOT sent yet, tap to send" notification is shown and `send_blocked` is logged; `onTimeout` handled.
+- FalseAlarmDetector.kt: phrases with й/ё/ї/Turkish ı never matched because only the alert text was normalized. Fix: phrase lists are normalized too; step order unchanged.
+
+### HIGH
+- FalseAlarmDetector.kt: "latest" was read as "test" and could suppress a real alert. Fix: short words match on word boundaries.
+- MainViewModel.kt: a stale copy in the editor could overwrite the lock set by an alert; edits were lost when switching scenario, closing the app or sending. Fix: content-only saves (`ScenarioDao.saveContent`) and `flushPendingEdit()`.
+- MainViewModel.kt: dismissing the "Send Complete" popup wiped the queue of a second alert. Fix: the queue is only reset when idle (`resetIfIdle`).
+- MainViewModel.kt: a test message could clear real messages still queued from an alert. Fix: test send is refused while the queue is not empty.
+- MainViewModel.kt: replaying the tutorial erased the scenario in use. Fix: it creates a new blank scenario instead.
+- EmergencyBroadcastReceiver.kt: `pendingResult.finish()` could run twice and crash the receiver. Fix: one `finish()`, in `finally`.
+- ForceSendAbuseTracker.kt: points stopped decaying while the app was open; the override could be used after the first lockout. Fix: the partial interval is kept; `useOverride()` refuses when `lockoutCount > 1`.
+- ResponseDashboard.kt: the same person saved as "07…" and "+44 7…" appeared as two rows, and an urgent reply showed on only one. Fix: region-aware matching, as in the receiver.
+
+### MEDIUM
+- RecipientsInput.kt: Select All while searching silently unticked contacts chosen earlier. Fix: only the contacts on screen are changed.
+- GroupsSection.kt / ScenarioDropdown.kt: leaving multi-select with X kept the old ticks, so the next multi-select delete could remove items the user had not picked. Fix: ticks are cleared on X.
+- ManualSendGuard.kt / RecipientsInput.kt / receivers: duplicate checks ignored the region. Fix: region-aware `normalizePhone` everywhere; the countdown is a true 5 seconds.
+- EmergencyNotificationListener.kt: waiting for location enrichment could stall an alert; expanded notification text was not read. Fix: 3s limit; `EXTRA_BIG_TEXT` is read.
+- SmsSender.kt: a radio error from an earlier message was blamed on the next one. Fix: `lastErrorType` is reset before each send.
+- MainViewModel.kt: debug mode could be switched on in production, showing "messages will NOT be sent" while real SMS were sent. Fix: debug mode is refused and ignored in production.
+- MainViewModel.kt / Converters.kt: importing a backup with missing fields could crash, and imported scenarios could arrive locked. Fix: null-safe import; locks cleared on import.
+
+### LOW
+- DebugSimulator.kt / MockSmsSender.kt / PermissionUtils.kt: the simulator could not run again after a cancel; full phone numbers in logs; the .dev app satisfied the production permission check. Fix: `cancelChildren()`; masked numbers; exact package match.
+- app/build.gradle.kts: a fresh clone without signing variables could not build. Fix: `storeFile` is only set when KEYSTORE_PATH exists.
+
+---
+
 ## v2.1.0 - Deep Audit: 46 reliability and safety fixes (2026-04-13)
 
 Full codebase audit covering SMS delivery, scenario matching, contact management, cell broadcast handling, response listening, data persistence, permissions, race conditions, and logging privacy. Every finding fixed without skipping any.

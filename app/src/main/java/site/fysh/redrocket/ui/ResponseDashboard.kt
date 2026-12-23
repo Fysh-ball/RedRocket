@@ -35,6 +35,7 @@ import site.fysh.redrocket.model.Recipient
 import site.fysh.redrocket.model.ResponseRecord
 import site.fysh.redrocket.model.Scenario
 import site.fysh.redrocket.service.SmsResponseReceiver
+import site.fysh.redrocket.util.RegionSettings
 import site.fysh.redrocket.util.normalizePhone
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
@@ -75,30 +76,33 @@ fun ResponseDashboard(
     val configuration = LocalConfiguration.current
     val screenWidth = configuration.screenWidthDp.dp
 
+    // Same region-aware matching the reply receiver uses, so "07…" and "+44 7…" are one person here too.
+    val region = RegionSettings.effectiveRegion
+
     // Merge ALL recipients from ALL scenarios (all groups), dedup by normalized phone
-    val recipients = remember(allScenarios) {
+    val recipients = remember(allScenarios, region) {
         allScenarios
             .flatMap { it.allRecipients() }
-            .distinctBy { normalizePhone(it.phoneNumber) }
+            .distinctBy { normalizePhone(it.phoneNumber, region) }
     }
 
-    val responseMap = remember(responses) {
+    val responseMap = remember(responses, region) {
         responses
             .sortedByDescending { it.receivedAt }
-            .distinctBy { normalizePhone(it.phoneNumber) }
-            .associateBy { normalizePhone(it.phoneNumber) }
+            .distinctBy { normalizePhone(it.phoneNumber, region) }
+            .associateBy { normalizePhone(it.phoneNumber, region) }
     }
 
     val totalCount = recipients.size
-    val respondedCount = recipients.count { r -> responseMap.containsKey(normalizePhone(r.phoneNumber)) }
-    val safeCount = recipients.count { responseMap[normalizePhone(it.phoneNumber)]?.responseCode == 1 }
-    val updatesCount = recipients.count { responseMap[normalizePhone(it.phoneNumber)]?.responseCode == 2 }
-    val urgentCount = recipients.count { responseMap[normalizePhone(it.phoneNumber)]?.responseCode == 3 }
+    val respondedCount = recipients.count { r -> responseMap.containsKey(normalizePhone(r.phoneNumber, region)) }
+    val safeCount = recipients.count { responseMap[normalizePhone(it.phoneNumber, region)]?.responseCode == 1 }
+    val updatesCount = recipients.count { responseMap[normalizePhone(it.phoneNumber, region)]?.responseCode == 2 }
+    val urgentCount = recipients.count { responseMap[normalizePhone(it.phoneNumber, region)]?.responseCode == 3 }
     val progressFraction = if (totalCount > 0) respondedCount.toFloat() / totalCount else 0f
 
     // Contacts who were messaged but have not replied yet
     val noResponseRecipients = remember(recipients, responseMap) {
-        recipients.filter { !responseMap.containsKey(normalizePhone(it.phoneNumber)) }
+        recipients.filter { !responseMap.containsKey(normalizePhone(it.phoneNumber, region)) }
     }
 
     // Pulsing animation for urgent — slow breathing (1800ms tween = 3.6s cycle, ~0.28 Hz)
@@ -439,7 +443,7 @@ fun ResponseDashboard(
 
                     // Recipient rows
                     items(recipients) { recipient ->
-                        val normRecipient = normalizePhone(recipient.phoneNumber)
+                        val normRecipient = normalizePhone(recipient.phoneNumber, region)
                         val response = responseMap[normRecipient]
                         Box(modifier = Modifier.padding(horizontal = 16.dp)) {
                             RecipientRow(

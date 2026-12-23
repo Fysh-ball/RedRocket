@@ -126,7 +126,7 @@ Transitions:
 - Runtime SEND_SMS permission check before each send
 - Splits long messages into multipart SMS automatically
 - Appends: "Reply: 1=Safe, 2=Safe+updates, 3=EMERGENCY"
-- 10-second PendingIntent timeout - timeout = treated as failure (Lazarus will retry)
+- 30-second PendingIntent timeout - timeout = treated as failure (Lazarus will retry)
 - Reports results to AdaptiveSendController
 - File: `service/SmsSender.kt`
 
@@ -259,9 +259,9 @@ File: `utils/ForceSendAbuseTracker.kt`
 ## PERSISTENCE LAYER
 
 ### AppDatabase (Room)
-- Entities: Scenario, ResponseRecord, PastAlert, ContactSendHistory, LogEntry, BlockPhrase
-- Version: 10
-- Migrations: v6→v7 (groups column), v7→v8 (app_logs table), v8→v9 (block_phrases table), v9→v10 (seed block phrases)
+- Entities: Scenario, ResponseRecord, PastAlert, ContactSendHistory, LogEntry, BlockPhrase, PendingMessage
+- Version: 12
+- Migrations: v6→v7 (groups column), v7→v8 (app_logs table), v8→v9 (block_phrases table), v9→v10 (seed block phrases), v10→v11 (pending_messages table), v11→v12 (unique block phrases; duplicates are deleted first)
 - `fallbackToDestructiveMigrationFrom(1, 2, 3, 4, 5)` - pre-beta versions only; v6+ users always migrate safely
 - Schema exported to `app/schemas/`; build fails if schema changes without a migration
 - File: `model/AppDatabase.kt`

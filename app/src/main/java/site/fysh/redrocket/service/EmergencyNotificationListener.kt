@@ -12,6 +12,7 @@ import site.fysh.redrocket.util.AlertSensitivity
 import site.fysh.redrocket.util.EasContentMatcher
 import site.fysh.redrocket.util.EmergencyPackageDetector
 import site.fysh.redrocket.util.FalseAlarmDetector
+import site.fysh.redrocket.util.RegionSettings
 import site.fysh.redrocket.utils.AppLogger
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -78,10 +79,13 @@ class EmergencyNotificationListener : NotificationListenerService() {
             val extras = notification.extras
             val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString() ?: ""
             val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString() ?: ""
+            // Collapsed text is often cut short; the full alert body is in the expanded text.
+            val bigText = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()
+                ?.takeIf { it != text } ?: ""
             val subText = extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString() ?: ""
             val ticker = notification.tickerText?.toString() ?: ""
 
-            val fullContent = "$title $text $subText $ticker"
+            val fullContent = "$title $text $bigText $subText $ticker"
 
             if (site.fysh.redrocket.BuildConfig.DEBUG) Log.d(TAG, "Received notification from: $packageName | Content: $fullContent")
 
@@ -245,6 +249,8 @@ class EmergencyNotificationListener : NotificationListenerService() {
         if (ContextCompat.checkSelfPermission(this@EmergencyNotificationListener, android.Manifest.permission.SEND_SMS)
             != android.content.pm.PackageManager.PERMISSION_GRANTED) {
             Log.e(TAG, "SEND_SMS permission revoked - cannot process emergency notification")
+            AppLogger.log(app.database, app.appScope, "permission_error",
+                "Emergency notification received but SEND_SMS permission is revoked")
             return
         }
 
@@ -254,7 +260,7 @@ class EmergencyNotificationListener : NotificationListenerService() {
         val enqueuedPhones = mutableSetOf<String>()
 
         // Await enrichment (already running in parallel since dedup check) - null if failed/timed out
-        val enrichment = enrichmentDeferred.await()
+        val enrichment = withTimeoutOrNull(3_000L) { enrichmentDeferred.await() }
 
         for (scenario in allScenarios) {
             val keywords = scenario.description
@@ -314,7 +320,7 @@ class EmergencyNotificationListener : NotificationListenerService() {
             for (group in scenario.groups) {
                 if (group.recipients.isNotEmpty() && group.message.isNotBlank()) {
                     val deduped = group.recipients.filter { r ->
-                        val norm = site.fysh.redrocket.util.normalizePhone(r.phoneNumber)
+                        val norm = site.fysh.redrocket.util.normalizePhone(r.phoneNumber, RegionSettings.effectiveRegion)
                         enqueuedPhones.add(norm)  // returns false if already in set
                     }
                     if (deduped.isNotEmpty()) {

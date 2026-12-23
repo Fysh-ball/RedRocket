@@ -113,6 +113,12 @@ class SmsResponseReceiver : BroadcastReceiver() {
         private val contactExpired = ConcurrentHashMap.newKeySet<String>()
 
         /**
+         * Highest response code seen per contact in this listening session (3 > 2 > 1).
+         * An Urgent reply must never be hidden by a later "1" or "2".
+         */
+        private val contactHighestCode = ConcurrentHashMap<String, Int>()
+
+        /**
          * Call this when messages start sending to begin the 1-hour global listening window.
          * If already listening, refreshes the global window without resetting per-contact state
          * (prevents wiping a contact's 1-minute window during a resend).
@@ -136,6 +142,7 @@ class SmsResponseReceiver : BroadcastReceiver() {
                 if (!isListening()) {
                     contactFirstResponseTime.clear()
                     contactExpired.clear()
+                    contactHighestCode.clear()
                     Log.i(TAG, "Response listening STARTED (fresh). Global window: ${globalListenWindowMs / 60_000}min")
                 } else {
                     Log.i(TAG, "Response listening window REFRESHED (per-contact state preserved)")
@@ -160,16 +167,49 @@ class SmsResponseReceiver : BroadcastReceiver() {
             _listenStartTimeFlow.value = 0L
             contactFirstResponseTime.clear()
             contactExpired.clear()
+            contactHighestCode.clear()
             // commit() is intentional here: if the process dies immediately after stopListening(),
             // apply() might not flush before death, causing listening to incorrectly restore on restart.
             prefs?.edit()?.putLong(KEY_LISTEN_START, 0L)?.commit()
             Log.i(TAG, "Response listening STOPPED manually.")
         }
 
+        private const val NOT_WORDS =
+            "(?:not|never|isnt|wasnt|arent|dont|didnt|do not|did not)(?: (?:a|an|any|in|need|needing|get|got|getting|really|that|the|immediate|even))* "
+
+        /** Emergency words that are negated ("not hurt", "no emergency"). "help" is deliberately absent: it always means 3. */
+        private val NEGATED_EMERGENCY = Regex(
+            "\\b(?:" + NOT_WORDS + "(?:emergency|danger|urgent|hurt|injured)" +
+                "|no (?:more |immediate |real )?(?:emergency|danger|urgent)" +
+                "|out of danger" +
+                "|(?:nobody|no one|noone|none of us)(?: (?:is|was|are|were|got|here))* (?:hurt|injured|in danger)" +
+                "|unhurt|uninjured)"
+        )
+
+        /** Only consulted when the contact also typed a code: "1, no help needed" must stay 1. */
+        private val NEGATED_HELP = Regex(
+            "\\b(?:" + NOT_WORDS + "(?:help|assistance)" +
+                "|no need (?:for|of) (?:any )?(?:help|assistance)" +
+                "|no (?:help|assistance) (?:needed|required|necessary))\\b"
+        )
+
+        /** "unsafe", "isn't safe", "don't feel safe", "not okay" - the opposite of a Safe reply. */
+        private val NOT_SAFE = Regex(
+            "\\bunsafe\\b|" +
+                "\\b(?:not|never|isnt|arent|dont|doesnt|wasnt|no longer|nowhere)" +
+                "(?: (?:feel|feeling|very|really|entirely|completely|at all|think|believe|know|sure|if|that|its|it is|is|i|im|we|were|are|am|be|all|yet))* " +
+                "(?:safe|ok|okay|all good)\\b"
+        )
+
+        /** Our own outgoing text coming back: quoted replies and "Liked ..." reactions sent as SMS. */
+        private val REACTION = Regex(
+            "^(?:liked|loved|disliked|laughed at|emphasi[sz]ed|questioned|reacted .{1,12} to|removed an? .{1,20} from) [\"\u201c\u201e\u00ab]"
+        )
+
         /**
          * Parses a response code from the SMS body using normalized keyword matching.
          *
-         * Normalization: lowercase → remove punctuation (replace with space) → collapse spaces.
+         * Normalization: lowercase → drop apostrophes → other punctuation to spaces → collapse spaces.
          * Priority (highest wins): EMERGENCY (3) > SAFE (1) > UPDATES (2)
          * Returns null if no match - caller should ignore the message safely.
          */
@@ -182,54 +222,71 @@ class SmsResponseReceiver : BroadcastReceiver() {
                 "3" -> return 3
             }
 
-            // Guard: reject messages containing multiple digits, or any digit not in {1, 2, 3}.
-            // If a single valid digit IS present, return it immediately — digit takes priority
-            // over keyword matching so "help 1" correctly returns 1, not 3 (URGENT).
-            val digitsInRaw = rawTrimmed.filter { it.isDigit() }
-            if (digitsInRaw.isNotEmpty()) {
-                if (digitsInRaw.length > 1 || digitsInRaw.first() !in listOf('1', '2', '3')) return null
-                return digitsInRaw.first().digitToInt()
+            val lower = rawTrimmed.lowercase()
+
+            // The alert text itself says "EMERGENCY" and lists all three codes, so a copy of it says
+            // nothing about the contact. Only a code typed above the quoted text counts.
+            if (REACTION.containsMatchIn(lower)) return null
+            if (lower.contains("auto message sent at") || lower.contains("1 = safe")) {
+                return lower.lines().first().trim().toIntOrNull()?.takeIf { it in 1..3 }
             }
 
-            // Normalize: lowercase, replace all non-alphanumeric chars with a space, collapse whitespace
-            val text = rawTrimmed
-                .lowercase()
-                .replace(Regex("[^a-z0-9]+"), " ")
+            // Clause breaks are kept as "|" until negations are removed, so that
+            // "No, need help" is not read as "no need [of] help".
+            val clauses = lower
+                .replace(Regex("['\u2019\u2018`]"), "")
+                .replace(Regex("[.,;:!?\\n\\r]+"), " | ")
+                .replace(Regex("[^a-z0-9|]+"), " ")
                 .trim()
+            fun flatten(s: String) = s.replace("|", " ").replace(Regex(" +"), " ").trim()
+            val text = flatten(clauses)
+            fun isEmergency(input: String): Boolean {
+                val urgentText = flatten(input.replace(NEGATED_EMERGENCY, " "))
+                val words = urgentText.split(" ")
+                // NOTE: bare "help" is word-boundary matched (not substring) to avoid false positives
+                // from "helpful", "helped", "unhelpful", etc. triggering an automatic 911 reply.
+                return NOT_SAFE.containsMatchIn(input) ||
+                    urgentText.contains("emergency") ||
+                    urgentText.contains("danger") ||
+                    urgentText.contains("urgent") ||
+                    "help" in words ||
+                    "sos" in words ||
+                    urgentText.contains("s o s") ||
+                    urgentText.contains("injured") ||
+                    urgentText.contains("hurt") ||
+                    urgentText.contains("come now") ||
+                    urgentText.contains("call 911") ||
+                    urgentText.contains("need assistance")
+            }
 
+            // A single valid digit is the contact's chosen code ("help 1" = 1), unless the rest of
+            // the message is a fuller call for help: in "I need help, 2 people hurt" the 2 is a head count.
+            val digits = rawTrimmed.filter { it.isDigit() }
+            val code = digits.singleOrNull()?.takeIf { it in '1'..'3' }?.digitToInt()
+            if (code != null) {
+                val isHelpPlusCode = text == "help $code" || text == "$code help"
+                return if (!isHelpPlusCode && isEmergency(clauses.replace(NEGATED_HELP, " "))) 3 else code
+            }
+
+            // Priority 1 - EMERGENCY (3): also checked when other digits are present, because an
+            // address or "call 911" is not a reply code and must not hide a call for help.
+            if (isEmergency(clauses)) return 3
             if (text.isEmpty()) return null
 
-            // Split into words once for word-boundary checks
-            val words = text.split(" ").toSet()
+            val saysSafe =
+                text.contains("i am safe") ||
+                text.contains("im safe") ||
+                text.contains("i m safe") ||
+                text.contains("we are safe")
 
-            // Priority 1 - EMERGENCY (3): checked first so it always wins over SAFE/UPDATES
-            // NOTE: bare "help" is word-boundary matched (not substring) to avoid false positives
-            // from "helpful", "helped", "unhelpful", etc. triggering an automatic 911 reply.
-            val isEmergency =
-                text.contains("emergency") ||
-                text.contains("not safe") ||
-                containsWithoutNegation(text, "danger") ||
-                containsWithoutNegation(text, "urgent") ||
-                text.contains("i need help") ||
-                text.contains("need help") ||
-                text.contains("please help") ||
-                "help" in words ||
-                "sos" in words ||
-                text.contains("s o s") ||
-                text.contains("injured") ||
-                (containsWithoutNegation(text, "hurt") && !text.contains("unhurt")) ||
-                text.contains("come now") ||
-                text.contains("call 911") ||
-                text.contains("need assistance")
-
-            if (isEmergency) return 3
+            // Other numbers make ordinary chat likely ("okay see you at 5"), so only an
+            // explicit statement counts - a wrong "Safe" is worse than no reply.
+            if (digits.isNotEmpty()) return if (saysSafe) 1 else null
 
             // Priority 2 - SAFE (1): checked before UPDATES so "I'm safe, will update you later" = Safe
             // "ok", "fine", "good" require exact message match - too broad as substrings
             val isSafe =
-                text.contains("i am safe") ||
-                text.contains("im safe") ||
-                text.contains("i m safe") ||
+                saysSafe ||
                 text.contains("all good") ||
                 text.contains("im good") ||
                 text.contains("i m good") ||
@@ -243,14 +300,7 @@ class SmsResponseReceiver : BroadcastReceiver() {
 
             // Priority 3 - UPDATES (2)
             val isUpdates =
-                text.contains("keep me updated") ||
-                text.contains("want updates") ||
-                text.contains("safe but update") ||
-                text.contains("im safe but update") ||
-                text.contains("update me") ||
-                text.contains("updates") ||
                 text.contains("update") ||
-                text.contains("need more info") ||
                 text.contains("more info") ||
                 text.contains("what s happening") ||
                 text.contains("whats happening") ||
@@ -260,16 +310,6 @@ class SmsResponseReceiver : BroadcastReceiver() {
             if (isUpdates) return 2
 
             return null
-        }
-
-        /** Returns true if keyword appears in text without a preceding negation. */
-        private fun containsWithoutNegation(text: String, keyword: String): Boolean {
-            val idx = text.indexOf(keyword)
-            if (idx < 0) return false
-            // Check for negation in the 12 chars before the keyword
-            val prefix = text.substring(maxOf(0, idx - 12), idx)
-            val negations = listOf("no ", "not ", "un", "didn't ", "don't ", "never ", "out of ", "no more ")
-            return negations.none { prefix.endsWith(it) }
         }
     }
 
@@ -291,20 +331,17 @@ class SmsResponseReceiver : BroadcastReceiver() {
                 // concurrent Binder thread between the outer isListening() check above and now.
                 if (!isListening()) {
                     Log.d(TAG, "Global listening window closed before processing began - ignoring SMS")
-                    pending.finish()
                     return@launch
                 }
 
                 val bundle = intent.extras ?: run {
                     Log.w(TAG, "No extras in intent, ignoring")
-                    pending.finish()
                     return@launch
                 }
 
                 @Suppress("DEPRECATION")
                 val pdus = bundle.get("pdus") as? Array<*> ?: run {
                     Log.w(TAG, "No PDUs found in bundle, ignoring")
-                    pending.finish()
                     return@launch
                 }
 
@@ -320,7 +357,6 @@ class SmsResponseReceiver : BroadcastReceiver() {
 
                 val sender = messages.firstOrNull()?.originatingAddress ?: run {
                     Log.w(TAG, "Could not determine sender address, ignoring")
-                    pending.finish()
                     return@launch
                 }
 
@@ -332,8 +368,7 @@ class SmsResponseReceiver : BroadcastReceiver() {
                 val allScenarios = withTimeoutOrNull(5_000L) {
                     db.scenarioDao().getAllScenariosOnce()
                 } ?: run {
-                    Log.w(TAG, "DB timeout loading scenarios - ignoring SMS from $normalizedSender")
-                    pending.finish()
+                    Log.w(TAG, "DB timeout loading scenarios - ignoring SMS from ${maskPhone(normalizedSender)}")
                     return@launch
                 }
                 val knownPhones = allScenarios
@@ -342,8 +377,7 @@ class SmsResponseReceiver : BroadcastReceiver() {
                     .toSet()
 
                 if (normalizedSender !in knownPhones) {
-                    Log.d(TAG, "Sender $normalizedSender not in any scenario - ignoring")
-                    pending.finish()
+                    Log.d(TAG, "Sender ${maskPhone(normalizedSender)} not in any scenario - ignoring")
                     return@launch
                 }
 
@@ -352,7 +386,6 @@ class SmsResponseReceiver : BroadcastReceiver() {
 
                 val responseCode = parseResponseCode(body) ?: run {
                     Log.d(TAG, "Body (${body.length} chars) is not a recognizable response, ignoring")
-                    pending.finish()
                     return@launch
                 }
 
@@ -361,8 +394,7 @@ class SmsResponseReceiver : BroadcastReceiver() {
                 // Per-contact window check
                 // If contact's window is permanently expired, reject immediately
                 if (contactExpired.contains(normalizedSender)) {
-                    Log.d(TAG, "Contact $normalizedSender window permanently expired - ignoring")
-                    pending.finish()
+                    Log.d(TAG, "Contact ${maskPhone(normalizedSender)} window permanently expired - ignoring")
                     return@launch
                 }
 
@@ -370,17 +402,23 @@ class SmsResponseReceiver : BroadcastReceiver() {
                 // just created the entry (first response), or the existing timestamp if already present.
                 val existingFirstTime = contactFirstResponseTime.putIfAbsent(normalizedSender, now)
                 if (existingFirstTime == null) {
-                    Log.i(TAG, "First response from $normalizedSender - 1-minute window started")
+                    Log.i(TAG, "First response from ${maskPhone(normalizedSender)} - 1-minute window started")
                 } else {
                     val elapsed = now - existingFirstTime
                     if (elapsed >= PER_CONTACT_WINDOW_MS) {
                         // 1-minute window expired - permanently stop listening to this contact
                         contactExpired.add(normalizedSender)
-                        Log.d(TAG, "Contact $normalizedSender 1-minute window expired (${elapsed}ms). Stopped listening.")
-                        pending.finish()
+                        Log.d(TAG, "Contact ${maskPhone(normalizedSender)} 1-minute window expired (${elapsed}ms). Stopped listening.")
                         return@launch
                     }
-                    Log.d(TAG, "Contact $normalizedSender updating response within 1-min window (${elapsed}ms)")
+                    Log.d(TAG, "Contact ${maskPhone(normalizedSender)} updating response within 1-min window (${elapsed}ms)")
+                }
+
+                val highestCode = contactHighestCode.merge(normalizedSender, responseCode) { a, b -> maxOf(a, b) } ?: responseCode
+                if (highestCode > responseCode) {
+                    AppLogger.log(db, app.appScope, "response_received",
+                        "Later reply $responseCode kept as $highestCode - a more urgent reply is not downgraded")
+                    return@launch
                 }
 
                 val responseText = when (responseCode) {
@@ -423,16 +461,17 @@ class SmsResponseReceiver : BroadcastReceiver() {
                                 notificationShown = true
                             }
                             matched = true
-
-                            if (responseCode == 3) {
-                                sendAutoReply(context, sender)
-                            }
                         }
                     }
                 }
 
+                // Once per incoming SMS, however many scenarios the contact belongs to
+                if (matched && responseCode == 3) {
+                    sendAutoReply(context, sender)
+                }
+
                 if (!matched) {
-                    Log.d(TAG, "No matching recipient found for sender='$normalizedSender'")
+                    Log.d(TAG, "No matching recipient found for sender='${maskPhone(normalizedSender)}'")
                 }
             } catch (e: CancellationException) {
                 throw e

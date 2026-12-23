@@ -10,6 +10,7 @@ import android.content.pm.PackageManager
 import androidx.core.content.ContextCompat
 import site.fysh.redrocket.util.AlertSensitivity
 import site.fysh.redrocket.util.FalseAlarmDetector
+import site.fysh.redrocket.util.RegionSettings
 import site.fysh.redrocket.utils.AppLogger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -128,7 +129,6 @@ class EmergencyBroadcastReceiver : BroadcastReceiver() {
                 // the row prunable like any other untriggered row.
                 if (!site.fysh.redrocket.util.BroadcastDeduplicator.shouldProcess(messageBody)) {
                     Log.i(TAG, "Duplicate broadcast within 30s window - logged, send suppressed")
-                    pendingResult.finish()
                     return@launch
                 }
 
@@ -138,7 +138,6 @@ class EmergencyBroadcastReceiver : BroadcastReceiver() {
                     app.database.scenarioDao().getAllScenariosOnce()
                 } ?: run {
                     Log.w(TAG, "DB timeout loading scenarios - cell broadcast ignored")
-                    pendingResult.finish()
                     return@launch
                 }
                 Log.i(TAG, "Evaluating ${allScenarios.size} scenario(s) against cell broadcast")
@@ -149,7 +148,6 @@ class EmergencyBroadcastReceiver : BroadcastReceiver() {
                     Log.e(TAG, "SEND_SMS permission revoked - cannot send emergency messages")
                     AppLogger.log(app.database, app.appScope, "permission_error",
                         "Cell broadcast received but SEND_SMS permission is revoked")
-                    pendingResult.finish()
                     return@launch
                 }
 
@@ -180,6 +178,8 @@ class EmergencyBroadcastReceiver : BroadcastReceiver() {
                     // Skip locked scenarios
                     if (scenario.isLocked) {
                         Log.i(TAG, "Scenario '${scenario.name}' is LOCKED - trigger silently ignored.")
+                        AppLogger.log(app.database, app.appScope, "scenario_locked_skip",
+                            "Scenario '${scenario.name}' trigger skipped - scenario is locked")
                         continue
                     }
 
@@ -234,7 +234,7 @@ class EmergencyBroadcastReceiver : BroadcastReceiver() {
                     for (group in scenario.groups) {
                         if (group.recipients.isNotEmpty() && group.message.isNotBlank()) {
                             val deduped = group.recipients.filter { r ->
-                                val norm = site.fysh.redrocket.util.normalizePhone(r.phoneNumber)
+                                val norm = site.fysh.redrocket.util.normalizePhone(r.phoneNumber, RegionSettings.effectiveRegion)
                                 enqueuedPhones.add(norm)  // returns false if already in set
                             }
                             if (deduped.isNotEmpty()) {

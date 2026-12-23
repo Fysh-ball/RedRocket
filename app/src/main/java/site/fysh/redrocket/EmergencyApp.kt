@@ -16,6 +16,7 @@ import site.fysh.redrocket.utils.AppSettings
 import site.fysh.redrocket.utils.DebugSimulator
 import site.fysh.redrocket.utils.ForceSendAbuseTracker
 import site.fysh.redrocket.utils.MockSmsSender
+import site.fysh.redrocket.service.EmergencySendingService
 import site.fysh.redrocket.service.EmergencyWidget
 import site.fysh.redrocket.util.EmergencyPackageDetector
 import site.fysh.redrocket.util.RegionSettings
@@ -117,9 +118,13 @@ class EmergencyApp : Application() {
         EmergencyPackageDetector.detect(this)
 
         NotificationHelper.ensureDebugChannel(this)
+        EmergencySendingService.ensureChannel(this)
 
-        // Push initial widget status
+        // Push initial widget status, then again whenever reply listening starts or stops
         EmergencyWidget.pushUpdate(this)
+        appScope.launch {
+            SmsResponseReceiver.listenStartTimeFlow.collect { EmergencyWidget.pushUpdate(this@EmergencyApp) }
+        }
 
         Log.i("EmergencyApp", "Core messaging components initialized.")
     }

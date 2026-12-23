@@ -66,6 +66,17 @@ object FalseAlarmDetector {
     private const val TAG = "FalseAlarmDetector"
     private const val TRIGGER_THRESHOLD = 6
 
+    // Pre-compiled normalize() regexes - compiled once at class load.
+    // Must stay above the phrase lists: they call normalize() while this object initializes.
+    private val RE_COMBINING = Regex("[\u0300-\u036F]")
+    private val RE_NON_WORD  = Regex("[^\\p{L}\\p{M}\\p{N}\\s]")
+    private val RE_SPACES    = Regex("\\s+")
+
+    // Short entries that also occur inside unrelated words ("sel" in "yourself", "hot" in "photo",
+    // "test" in "latest"). See hitIn().
+    private val WHOLE_WORD_PHRASES = setOf("sel", "seli", "hot", "hotet")
+    private val WORD_START_PHRASES = setOf("test")
+
     // Hard Override phrases: trusted source + ANY of these → instant TRIGGER
     // Strong action - direct shelter/evacuation commands
     private val STRONG_ACTION_PHRASES = listOf(
@@ -121,7 +132,7 @@ object FalseAlarmDetector {
         "तुरंत निकासी करें", "तुरंत शरण लें",
         // Bengali (NFC)
         "অবিলম্বে সরে যান", "অবিলম্বে আশ্রয় নিন"
-    )
+    ).map { normalize(it) }
 
     // Extreme danger events - any of these from a trusted source = real emergency
     private val EXTREME_DANGER_PHRASES = listOf(
@@ -179,7 +190,7 @@ object FalseAlarmDetector {
         "زلزال", "حريق غابات", "فيضانات", "تهديد وشيك",
         // Turkish (pre-normalized)
         "deprem", "fuze", "nukleer", "kasirga", "firtina",
-        "sel", "orman yangini", "ani tehdit",
+        "sel", "seli", "orman yangini", "ani tehdit",
         // Polish (pre-normalized)
         "trzesienie ziemi", "rakieta", "jadrowy", "huragan",
         "pozar", "powodz", "bezposrednie zagrozenie",
@@ -199,7 +210,7 @@ object FalseAlarmDetector {
         // Bengali (NFC)
         "টর্নেডো", "ক্ষেপণাস্ত্র", "পারমাণবিক", "ভূমিকম্প",
         "সুনামি", "ঘূর্ণিঝড়", "বন্যা", "জীবনের হুমকি"
-    )
+    ).map { normalize(it) }
 
     // Override phrases: bypass Hard Block, always TRIGGER
     private val OVERRIDE_PHRASES = listOf(
@@ -242,7 +253,7 @@ object FalseAlarmDetector {
         "यह अभ्यास नहीं है", "यह परीक्षण नहीं है",
         // Bengali (NFC)
         "এটি মহড়া নয়", "এটি পরীক্ষা নয়"
-    )
+    ).map { normalize(it) }
 
     // Hard Block: explicit test phrases → instant DO NOT TRIGGER
     private val HARD_TEST_PHRASES = listOf(
@@ -302,7 +313,7 @@ object FalseAlarmDetector {
         "यह एक परीक्षण है", "यह एक अभ्यास है",
         // Bengali (NFC)
         "এটি একটি মহড়া", "এটি একটি পরীক্ষা"
-    )
+    ).map { normalize(it) }
 
     // RED trigger phrases: life-threatening conditions that ALWAYS trigger
     // These bypass sensitivity (threshold has no effect) but still respect:
@@ -377,7 +388,7 @@ object FalseAlarmDetector {
         // Bengali (NFC)
         "টর্নেডো সতর্কতা", "ক্ষেপণাস্ত্র হুমকি",
         "জীবনের হুমকি", "পারমাণবিক আক্রমণ"
-    )
+    ).map { normalize(it) }
 
     // Strong action phrases: +4 (mutually exclusive with moderate)
     // (same list as STRONG_ACTION_PHRASES - reused for scoring)
@@ -452,7 +463,7 @@ object FalseAlarmDetector {
         // Bengali (NFC)
         "আশ্রয় নিন", "সরিয়ে নিন", "ঘরের ভেতরে থাকুন",
         "এলাকা ছেড়ে যান"
-    )
+    ).map { normalize(it) }
 
     // Danger words: +2
     private val DANGER_WORDS = listOf(
@@ -489,7 +500,7 @@ object FalseAlarmDetector {
         // Ukrainian (NFC Cyrillic)
         "надзвичайна ситуація", "попередження", "загроза", "небезпека",
         // Swedish (pre-normalized)
-        "nodlage", "varning", "hot", "allvarlig",
+        "nodlage", "varning", "hot", "hotet", "allvarlig",
         // Norwegian / Danish (ø preserved)
         "nødsituasjon", "nødsituation", "advarsel", "alvorlig",
         // Indonesian / Malay
@@ -498,7 +509,7 @@ object FalseAlarmDetector {
         "आपातकाल", "चेतावनी", "खतरा", "गंभीर",
         // Bengali (NFC)
         "জরুরি অবস্থা", "সতর্কতা", "হুমকি", "বিপজ্জনক"
-    )
+    ).map { normalize(it) }
 
     // Soft test phrases: −2
     private val SOFT_TEST_PHRASES = listOf(
@@ -544,7 +555,7 @@ object FalseAlarmDetector {
         "अभ्यास", "परीक्षण",
         // Bengali (NFC)
         "মহড়া", "পরীক্ষা"
-    )
+    ).map { normalize(it) }
 
     // Generic words excluded from word-level keyword matching
     // These appear in nearly every EAS message and carry no scenario-specific meaning.
@@ -552,11 +563,6 @@ object FalseAlarmDetector {
         "warning", "alert", "emergency", "attack", "threat",
         "severe", "watch", "issue", "notice", "danger", "urgent"
     )
-
-    // Pre-compiled normalize() regexes - compiled once at class load
-    private val RE_COMBINING = Regex("[\u0300-\u036F]")
-    private val RE_NON_WORD  = Regex("[^\\p{L}\\p{M}\\p{N}\\s]")
-    private val RE_SPACES    = Regex("\\s+")
 
     /**
      * Returns true if [rawContent] should be suppressed even when a user keyword matched.
@@ -573,10 +579,10 @@ object FalseAlarmDetector {
     ): Boolean {
         val content = normalize(rawContent)
         val normalizedUserPhrases = userBlockPhrases.map { normalize(it) }
-        val hasHardTest = HARD_TEST_PHRASES.any { content.contains(it) }
+        val hasHardTest = HARD_TEST_PHRASES.hitIn(content) != null
                        || normalizedUserPhrases.any { it.isNotBlank() && content.contains(it) }
         if (!hasHardTest) return false
-        val hasOverride = OVERRIDE_PHRASES.any { content.contains(it) }
+        val hasOverride = OVERRIDE_PHRASES.hitIn(content) != null
         if (!hasOverride) {
             Log.i(TAG, "KEYWORD MATCH SUPPRESSED: Hard Block (explicit test/block phrase)")
             return true
@@ -603,15 +609,38 @@ object FalseAlarmDetector {
         val kwNorm = normalize(keyword)
         if (kwNorm.isBlank()) return false
         // Exact phrase match with word boundaries
-        val phrasePattern = Regex("(?:^|\\W)${Regex.escape(kwNorm)}(?:\\W|$)")
-        if (phrasePattern.containsMatchIn(contentNorm)) return true
+        if (containsWord(contentNorm, kwNorm)) return true
         // Significant-word fallback: any word >= 4 chars not in generic set
-        return kwNorm.split("\\s+".toRegex())
+        return kwNorm.split(' ')
             .filter { it.length >= 4 && it !in GENERIC_WORDS }
-            .any { word ->
-                val wordPattern = Regex("(?:^|\\W)${Regex.escape(word)}(?:\\W|$)")
-                wordPattern.containsMatchIn(contentNorm)
-            }
+            .any { containsWord(contentNorm, it) }
+    }
+
+    /**
+     * Whole-word search in normalized text, where words are separated by single spaces.
+     * Scripts written without spaces between words (or, like Korean, with particles attached
+     * to the word) have no such boundary, so those match anywhere.
+     * Not a \W regex: Android's \W is Unicode-aware and the JVM's is not, so the two disagree
+     * on every non-Latin keyword.
+     */
+    private fun containsWord(contentNorm: String, word: String): Boolean =
+        if (word.any { isUnspacedScript(it) }) contentNorm.contains(word)
+        else " $contentNorm ".contains(" $word ")
+
+    private fun isUnspacedScript(c: Char): Boolean = when (Character.UnicodeScript.of(c.code)) {
+        Character.UnicodeScript.HAN, Character.UnicodeScript.HIRAGANA, Character.UnicodeScript.KATAKANA,
+        Character.UnicodeScript.HANGUL, Character.UnicodeScript.THAI, Character.UnicodeScript.LAO,
+        Character.UnicodeScript.KHMER, Character.UnicodeScript.MYANMAR -> true
+        else -> false
+    }
+
+    /** First phrase of this list found in normalized [content], or null. */
+    private fun List<String>.hitIn(content: String): String? = firstOrNull {
+        when (it) {
+            in WHOLE_WORD_PHRASES -> " $content ".contains(" $it ")
+            in WORD_START_PHRASES -> " $content".contains(" $it")
+            else -> content.contains(it)
+        }
     }
 
     /**
@@ -650,8 +679,8 @@ object FalseAlarmDetector {
 
         // Step 1: Hard Override - trusted source + extreme action or danger
         if (isTrustedSource) {
-            val hasStrongAction = STRONG_ACTION_PHRASES.any { content.contains(it) }
-            val hasExtremeDanger = EXTREME_DANGER_PHRASES.any { content.contains(it) }
+            val hasStrongAction = STRONG_ACTION_PHRASES.hitIn(content) != null
+            val hasExtremeDanger = EXTREME_DANGER_PHRASES.hitIn(content) != null
             if (hasStrongAction || hasExtremeDanger) {
                 Log.i(TAG, "HARD OVERRIDE: trusted + ${if (hasStrongAction) "strong action" else "extreme danger"} - TRIGGERING")
                 return true
@@ -659,21 +688,21 @@ object FalseAlarmDetector {
         }
 
         // Step 2: Override phrase - bypasses Hard Block, always triggers
-        val hasOverride = OVERRIDE_PHRASES.any { content.contains(it) }
+        val hasOverride = OVERRIDE_PHRASES.hitIn(content) != null
         if (hasOverride) {
             Log.i(TAG, "OVERRIDE PHRASE - TRIGGERING (bypasses all blocks)")
             return true
         }
 
         // Step 3: Hard Block - explicit test phrase
-        val hardTestHit = HARD_TEST_PHRASES.firstOrNull { content.contains(it) }
+        val hardTestHit = HARD_TEST_PHRASES.hitIn(content)
         if (hardTestHit != null) {
             Log.i(TAG, "HARD BLOCK: '$hardTestHit' - DO NOT TRIGGER")
             return false
         }
 
         // Step 4: RED phrase - life-threatening condition bypasses sensitivity
-        val redHit = RED_TRIGGER_PHRASES.firstOrNull { content.contains(it) }
+        val redHit = RED_TRIGGER_PHRASES.hitIn(content)
         if (redHit != null) {
             Log.i(TAG, "RED PHRASE: '$redHit' - life-threatening - TRIGGERING (bypasses sensitivity)")
             return true
@@ -688,8 +717,8 @@ object FalseAlarmDetector {
         }
 
         // Action: strong (+4) is mutually exclusive with moderate (+2)
-        val hasStrongAction = STRONG_ACTION_PHRASES.any { content.contains(it) }
-        val hasModerateAction = MODERATE_ACTION_PHRASES.any { content.contains(it) }
+        val hasStrongAction = STRONG_ACTION_PHRASES.hitIn(content) != null
+        val hasModerateAction = MODERATE_ACTION_PHRASES.hitIn(content) != null
         val hasAnyAction = hasStrongAction || hasModerateAction
         when {
             hasStrongAction   -> { score += 4; Log.d(TAG, "ACTION +4 (strong)") }
@@ -697,7 +726,7 @@ object FalseAlarmDetector {
         }
 
         // Danger words
-        val hasDanger = DANGER_WORDS.any { content.contains(it) }
+        val hasDanger = DANGER_WORDS.hitIn(content) != null
         if (hasDanger) {
             score += 2
             Log.d(TAG, "DANGER +2")
@@ -728,7 +757,7 @@ object FalseAlarmDetector {
         }
 
         // Soft test penalty
-        if (SOFT_TEST_PHRASES.any { content.contains(it) }) {
+        if (SOFT_TEST_PHRASES.hitIn(content) != null) {
             score -= 2
             Log.d(TAG, "SOFT TEST −2")
         }
@@ -766,7 +795,7 @@ object FalseAlarmDetector {
      */
     internal fun normalize(text: String): String {
         val nfd = Normalizer.normalize(text.lowercase(), Normalizer.Form.NFD)
-        val recomposed = Normalizer.normalize(RE_COMBINING.replace(nfd, ""), Normalizer.Form.NFC)
+        val recomposed = Normalizer.normalize(RE_COMBINING.replace(nfd, "").replace('ı', 'i'), Normalizer.Form.NFC)
         return RE_SPACES.replace(RE_NON_WORD.replace(recomposed, " "), " ").trim()
     }
 
@@ -783,7 +812,7 @@ object FalseAlarmDetector {
     internal fun isExplicitTestBroadcast(content: String): Boolean {
         if (content.isBlank()) return false
         val normalized = normalize(content)
-        return HARD_TEST_PHRASES.any { normalized.contains(it) }
+        return HARD_TEST_PHRASES.hitIn(normalized) != null
     }
 
     /**
