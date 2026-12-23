@@ -212,7 +212,7 @@ Tutorial can be replayed via Settings → User Manual → Replay Setup Tutorial 
 ### Tab 0 - Alert System
 
 Top to bottom:
-1. "Alert System" header
+1. "Alert System" header, with the readiness chip ("Ready", "N to check" or "N to fix") that opens the readiness check
 2. Scenario dropdown (manage/reorder/rename/delete scenarios)
 3. Debug mode banner (non-production, when enabled)
 4. Abuse warning banner (when points ≥ 25)

@@ -120,7 +120,7 @@ Rules:
 
 ## ALERT SYSTEM LAYOUT ORDER
 
-1. "Alert System" title
+1. "Alert System" title + readiness chip on the right (always visible, never cut off; opens the readiness check)
 2. Scenario dropdown
 3. Debug banner (non-production, debug enabled only)
 4. Abuse warning banner (when force send points ≥ 25)

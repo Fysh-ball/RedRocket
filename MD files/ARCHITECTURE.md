@@ -337,6 +337,13 @@ File: `utils/ForceSendAbuseTracker.kt`
 - On Standby state: Surface card with pulsing green dot
 - File: `ui/ResponseDashboard.kt`
 
+### ReadinessDialog
+- Readiness check: one row per item, each OK, worth checking, or needs fixing, with a button to the right settings page
+- `ReadinessChip` next to the Alert System title shows the result and opens it
+- `ReadinessReader` reads the phone's state; `ReadinessCheck` (no Android calls, unit tested) decides the items
+- Read again when the window gains or loses focus and on "Check again"; no polling
+- Files: `ui/ReadinessDialog.kt`, `util/ReadinessCheck.kt`, `utils/ReadinessReader.kt`
+
 ### SettingsDialog
 - APPEARANCE: theme dropdown (52dp height)
 - DETECTION: wide spread toggle, alert sensitivity, reply listen hours
