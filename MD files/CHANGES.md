@@ -2,6 +2,14 @@
 
 ---
 
+## v2.5.0 - Agree once, never locked out (2026-12-29)
+
+The first time you open Red Rocket it shows the Disclaimer, and you tap “I agree” once. Sending by hand is never locked for hours any more, and there is no 60 second wait after a send.
+
+The slide, the 5 second countdown, the code and the 4 hour plan lock are unchanged. Alerts text by themselves whether or not you have agreed yet.
+
+---
+
 ## v2.4.0 - New look and logo (2026-12-29)
 
 Red Rocket has a new look and a new logo. Setup now ends with a “Finish setup” button.

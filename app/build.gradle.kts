@@ -21,8 +21,8 @@ android {
         applicationId = "site.fysh.redrocket"
         minSdk = 26
         targetSdk = 35
-        versionCode = 16
-        versionName = "2.4.0"
+        versionCode = 17
+        versionName = "2.5.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // Safe default; overridden by each product flavor
