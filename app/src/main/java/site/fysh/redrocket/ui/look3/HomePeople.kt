@@ -1,8 +1,8 @@
 package site.fysh.redrocket.ui.look3
 
 import site.fysh.redrocket.model.Scenario
-import site.fysh.redrocket.ui.SendReach
 import site.fysh.redrocket.ui.count
+import site.fysh.redrocket.util.isFinished
 
 /** [isTexted] is false for someone who is only in locked plans. */
 data class HomePerson(val number: String, val name: String, val plans: String, val isTexted: Boolean)
@@ -23,22 +23,17 @@ fun homePeople(plans: List<Scenario>): List<HomePerson> =
             )
         }
 
-fun peopleHeading(people: List<HomePerson>): String =
-    count(people.count { it.isTexted }, "person gets your text", "people get your text")
+/** [getTexts] is false while something on the phone keeps an alert from sending. */
+fun peopleHeading(people: List<HomePerson>, getTexts: Boolean): String =
+    if (getTexts) count(people.count { it.isTexted }, "person gets your text", "people get your text")
+    else count(people.size, "person in your plans", "people in your plans")
 
 fun tileLine(plan: Scenario): String {
     val people = count(plan.allRecipients().distinctBy { it.getNormalizedNumber() }.size, "person", "people")
-    return if (plan.isLocked) "$people, locked" else people
-}
-
-internal fun launchLine(waitSeconds: Long, reach: SendReach, plans: List<Scenario>): String {
-    val locked = plans.filter { it.isLocked && it.isValid() }
     return when {
-        waitSeconds > 0 -> "Just sent"
-        reach.people > 0 -> "Texts ${count(reach.people, "person", "people")} in ${count(reach.scenarios, "plan", "plans")}"
-        locked.size == 1 -> "${locked[0].name} is locked"
-        locked.isNotEmpty() -> "${locked.size} plans are locked"
-        else -> "Add people and a message first"
+        !isFinished(plan) -> "Not finished"
+        plan.isLocked -> "$people, locked"
+        else -> people
     }
 }
 

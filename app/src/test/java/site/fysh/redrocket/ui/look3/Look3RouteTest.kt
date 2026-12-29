@@ -48,15 +48,25 @@ class Look3RouteTest {
 
     @Test
     fun `the tip shows after the first plan and after a replay only`() {
-        assertTrue(question(null).saved(isFirstStart = true).showsTip)
-        assertFalse(home.ask().saved(isFirstStart = false).showsTip)
+        assertTrue(question(null).saved(isFirstStart = true, id = "p").home().showsTip)
+        assertFalse(home.ask().saved(isFirstStart = false, id = "p").home().showsTip)
         assertFalse(Look3Route(Page.READY).home().showsTip)
 
         val replay = home.choose(Tab.SETTINGS).replay()
         assertEquals(Question.IF, replay.question)
         assertFalse(replay.showsTip)
-        assertTrue(replay.saved(isFirstStart = false).showsTip)
+        assertTrue(replay.saved(isFirstStart = false, id = "p").home().showsTip)
         assertEquals(true, replay.back(false)?.showsTip)
+    }
+
+    @Test
+    fun `the end of setup shows the saved plan, and back goes to People`() {
+        val end = question(null).saved(isFirstStart = false, id = "p")
+        assertEquals(Page.FINISH, end.page)
+        assertEquals("p", end.planId)
+        assertFalse(question(null).saved(isFirstStart = true, id = "p").showsTip)
+        assertEquals(Page.TABS, end.back(false)?.page)
+        assertEquals(Tab.PEOPLE, end.back(false)?.tab)
     }
 
     @Test

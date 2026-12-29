@@ -2,7 +2,7 @@ package site.fysh.redrocket.ui.look3
 
 import androidx.compose.runtime.saveable.listSaver
 
-enum class Page { WELCOME, ACCESS, READY, QUESTION, TABS, PLAN, SENDING }
+enum class Page { WELCOME, ACCESS, READY, QUESTION, TABS, PLAN, FINISH, SENDING }
 
 /** Where the user is. A null [question] is the review. [hasTip]: "See replies" is due the next time People shows. */
 data class Look3Route(
@@ -15,7 +15,8 @@ data class Look3Route(
     fun choose(next: Tab) = copy(page = Page.TABS, tab = next, hasTip = false)
     fun ask(next: Question? = Question.IF) = copy(page = Page.QUESTION, question = next)
     fun replay() = ask().copy(hasTip = true)
-    fun saved(isFirstStart: Boolean) = home().copy(hasTip = hasTip || isFirstStart)
+    fun finish(id: String) = copy(page = Page.FINISH, planId = id)
+    fun saved(isFirstStart: Boolean, id: String) = finish(id).copy(hasTip = hasTip || isFirstStart)
 
     /** The page behind this one, null to leave the app. */
     fun back(isFirstStart: Boolean): Look3Route? = when (page) {
@@ -28,7 +29,7 @@ data class Look3Route(
             else -> ask(Question.entries[question.ordinal - 1])
         }
         Page.TABS -> if (tab == Tab.PEOPLE) null else home()
-        Page.PLAN -> home()
+        Page.PLAN, Page.FINISH -> home()
         Page.SENDING -> copy(page = Page.TABS)
     }
 

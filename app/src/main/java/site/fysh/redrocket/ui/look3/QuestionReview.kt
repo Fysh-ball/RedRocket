@@ -19,6 +19,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import site.fysh.redrocket.util.joined
 
 /** What was answered before [question], each with a pencil back to it. */
 @Composable
@@ -54,7 +55,7 @@ internal fun ReviewPage(
     draft: PlanDraft, stops: String, isSaving: Boolean, onBack: () -> Unit, onGoTo: (Question) -> Unit, onSave: () -> Unit
 ) = Look3Page(
     status = topColor(RocketScene.REVIEW),
-    foot = { Foot { MainButton("Save plan", onClick = { if (!isSaving) onSave() }) } }
+    foot = { Foot { MainButton("Finish setup", onClick = { if (!isSaving) onSave() }) } }
 ) {
     StepTop(RocketScene.REVIEW, "Check your plan", draft.planName, onBack)
     Heading("If an alert says")

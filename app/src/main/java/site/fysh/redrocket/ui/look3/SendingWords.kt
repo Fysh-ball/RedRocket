@@ -10,6 +10,7 @@ import site.fysh.redrocket.ui.MainUiState
 import site.fysh.redrocket.ui.count
 import site.fysh.redrocket.ui.duration
 import site.fysh.redrocket.ui.timeAgo
+import site.fysh.redrocket.util.joined
 import site.fysh.redrocket.util.normalizePhone
 
 enum class SendingState { SENDING, RETRYING, SENT, FAILED }

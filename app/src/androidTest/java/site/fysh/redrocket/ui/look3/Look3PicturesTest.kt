@@ -106,6 +106,7 @@ class Look3PicturesTest {
         ActivityScenario.launch(MainActivity::class.java).use { activity ->
             firstStart()
             questions()
+            finish()
             tip()
             home()
             problem(activity)
@@ -152,7 +153,16 @@ class Look3PicturesTest {
         tap("Next")
         see("Check your plan", "Tornado", MESSAGE, "Nothing is sent.")
         picture("review")
-        tap("Save plan")
+        tap("Finish setup")
+    }
+
+    private fun finish() {
+        see(
+            "You’re set", "Setup is finished.", "your phone texts Mom, Dad and 3 more:", MESSAGE,
+            "You can close the app. Your phone keeps watching."
+        )
+        picture("finish")
+        tap("Done")
     }
 
     private fun tip() {
@@ -173,7 +183,7 @@ class Look3PicturesTest {
                 )))
             }
         }
-        see("7 people get your text", "Watching for alerts", "All checks passed", "Tornado", "Flood", "Work crew", "Texts 7 people in 3 plans")
+        see("7 people get your text", "You’re set", "Watching for alerts", "All checks passed", "Tornado", "Flood", "Work crew", "Texts 7 people in 3 plans")
         picture("home")
     }
 
@@ -189,7 +199,7 @@ class Look3PicturesTest {
 
     private fun setup() {
         tap("5 people")
-        see("When this alert comes in", "tornado warning", "Your phone sends this", MESSAGE, "To Family", "Neighbor")
+        see("When this alert comes in", "tornado warning", "Your phone sends this", MESSAGE, "To Family", "Neighbor", "Done")
         picture("setup")
         tapDescription("Back")
         see("7 people get your text")

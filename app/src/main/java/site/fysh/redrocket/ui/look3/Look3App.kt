@@ -43,6 +43,7 @@ fun Look3App(viewModel: MainViewModel, isSendingAsked: Boolean = false, onSendin
     val toast = rememberToast()
     val tabs = rememberSaveableStateHolder()
     var navHeight by remember { mutableIntStateOf(0) }
+    var planFootHeight by remember { mutableIntStateOf(0) }
 
     // Hiding lasts only while retrying: a new send or the final result shows the status again
     var isStatusHidden by rememberSaveable { mutableStateOf(false) }
@@ -103,9 +104,9 @@ fun Look3App(viewModel: MainViewModel, isSendingAsked: Boolean = false, onSendin
                 onSave = {
                     // A second tap can land before the page is gone
                     if (route.page == Page.QUESTION) {
-                        viewModel.savePlan(draft)
+                        val id = viewModel.savePlan(draft)
                         if (isFirstStart) viewModel.completeFirstLaunch()
-                        route = route.saved(isFirstStart)
+                        route = route.saved(isFirstStart, id)
                     }
                 }
             )
@@ -130,7 +131,14 @@ fun Look3App(viewModel: MainViewModel, isSendingAsked: Boolean = false, onSendin
                     )
                 }
             }
-            Page.PLAN -> PlanPage(route.planId, uiState, viewModel, goBack, openPlan, newPlan, toast)
+            Page.PLAN -> PlanPage(
+                route.planId, uiState, viewModel, goBack, openPlan, newPlan, onFinish = { route = route.finish(route.planId) },
+                onFootHeight = { planFootHeight = it }, toast = toast
+            )
+            Page.FINISH -> FinishPage(
+                route.planId, uiState, onHome = { route = route.home() }, onOpenPlan = openPlan,
+                onOpenSettings = { route = route.choose(Tab.SETTINGS) }
+            )
             Page.SENDING -> SendingPage(
                 uiState, viewModel, goBack, onHome = { route = route.home() },
                 onHide = {
@@ -143,7 +151,11 @@ fun Look3App(viewModel: MainViewModel, isSendingAsked: Boolean = false, onSendin
 
         if (!isFirstStart) {
             // One modifier for both: adding or removing an inset modifier when the page changes crashes Compose
-            val below = if (route.page == Page.TABS) WindowInsets(bottom = navHeight) else WindowInsets.navigationBars
+            val below = when (route.page) {
+                Page.TABS -> WindowInsets(bottom = navHeight)
+                Page.PLAN -> WindowInsets.navigationBars.add(WindowInsets(bottom = planFootHeight))
+                else -> WindowInsets.navigationBars
+            }
             Box(Modifier.align(Alignment.BottomCenter).windowInsetsPadding(below).imePadding()) {
                 // Only edits on the plan page can be undone, and on People it would cover the slider
                 if (route.page == Page.PLAN) UndoPopup(uiState, viewModel)

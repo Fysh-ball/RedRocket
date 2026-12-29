@@ -4,6 +4,7 @@ import site.fysh.redrocket.model.PastAlert
 import site.fysh.redrocket.model.Scenario
 import site.fysh.redrocket.ui.count
 import site.fysh.redrocket.ui.resolveAlertBadge
+import site.fysh.redrocket.util.joined
 import java.text.DateFormat
 import java.util.Calendar
 import java.util.Date

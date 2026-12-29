@@ -18,9 +18,9 @@ import site.fysh.redrocket.ui.SwipeToConfirm
 import site.fysh.redrocket.ui.currentReach
 import site.fysh.redrocket.ui.rememberWaitSeconds
 
-/** Who a send by hand would text, and the slider that starts it. */
+/** Who a send by hand would text, and the slider that starts it. [canText] is false while the phone can send no text. */
 @Composable
-internal fun LaunchFoot(uiState: MainUiState, plans: List<Scenario>, onSend: () -> Unit) {
+internal fun LaunchFoot(uiState: MainUiState, plans: List<Scenario>, canText: Boolean, onSend: () -> Unit) {
     val waitSeconds = rememberWaitSeconds(uiState.lastSendCompletedAt)
     val reach = remember(uiState.scenarios, uiState.currentScenario) { currentReach(uiState) }
     Foot(line = true) {
@@ -28,7 +28,7 @@ internal fun LaunchFoot(uiState: MainUiState, plans: List<Scenario>, onSend: () 
             Box(Modifier.padding(bottom = 8.dp)) { Notice(planWords(it), look3.track, look3.trackInk) }
         }
         Text(
-            launchLine(waitSeconds, reach, plans), Modifier.fillMaxWidth().padding(bottom = 8.dp),
+            launchLine(waitSeconds, reach.people, plans, canText), Modifier.fillMaxWidth().padding(bottom = 8.dp),
             color = look3.ink, style = type(16), textAlign = TextAlign.Center
         )
         SwipeToConfirm(

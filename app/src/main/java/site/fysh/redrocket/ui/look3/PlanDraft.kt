@@ -5,6 +5,8 @@ import site.fysh.redrocket.model.Group
 import site.fysh.redrocket.model.Recipient
 import site.fysh.redrocket.model.Scenario
 import site.fysh.redrocket.ui.TriggerPreset
+import site.fysh.redrocket.util.joined
+import site.fysh.redrocket.util.unusedPlan
 
 /** The four questions, in the order they are asked. */
 enum class Question { IF, UNLESS, THEN, MESSAGE }
@@ -24,7 +26,7 @@ private val KIND_ORDER = listOf(
 fun planKinds(presets: List<TriggerPreset>): List<TriggerPreset> =
     presets.sortedBy { KIND_ORDER.indexOf(it.name).let { i -> if (i < 0) KIND_ORDER.size else i } } + SOMETHING_ELSE
 
-/** A plan while its questions are being answered. Nothing is saved before "Save plan". */
+/** A plan while its questions are being answered. Nothing is saved before "Finish setup". */
 data class PlanDraft(
     val kind: String = "",
     val words: List<String> = emptyList(),
@@ -76,9 +78,6 @@ data class PlanDraft(
     }
 }
 
-fun joined(parts: List<String>, last: String): String =
-    if (parts.size < 2) parts.joinToString("") else "${parts.dropLast(1).joinToString(", ")} $last ${parts.last()}"
-
 fun shortWords(words: List<String>): String =
     if (words.size > 2) "${words[0]} or ${words.size - 1} more" else joined(words, "or")
 
@@ -88,12 +87,6 @@ fun stopsText(phrases: List<String>, builtIn: List<String>): String {
 }
 
 val Recipient.label: String get() = name.ifBlank { phoneNumber }
-
-/** The empty plan a new install starts with, while nobody has used it. */
-fun unusedPlan(plans: List<Scenario>): Scenario? = plans.singleOrNull()?.takeIf { p ->
-    p.name == "My Scenario" && !p.isLocked && !p.isFavorite && p.description.isBlank() &&
-        p.groups.all { it.recipients.isEmpty() && it.message.isBlank() }
-}
 
 /** The unused plan becomes the first plan; after that every answer set is a new one. */
 fun planToSave(draft: PlanDraft, plans: List<Scenario>): Scenario {

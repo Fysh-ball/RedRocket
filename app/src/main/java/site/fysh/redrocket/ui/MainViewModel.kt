@@ -602,11 +602,13 @@ class MainViewModel(
         }
     }
 
-    /** Saves the answers of the four questions as a plan. */
-    fun savePlan(draft: PlanDraft) {
+    /** Saves the answers of the four questions as a plan and returns its id. */
+    fun savePlan(draft: PlanDraft): String {
         flushPendingEdit()
         undoStack.clear()
-        viewModelScope.launch { createAndSelectScenario(planToSave(draft, _uiState.value.scenarios)) }
+        val plan = planToSave(draft, _uiState.value.scenarios)
+        viewModelScope.launch { createAndSelectScenario(plan) }
+        return plan.id
     }
 
     private suspend fun createAndSelectScenario(newScenario: Scenario) {
@@ -745,9 +747,12 @@ class MainViewModel(
         _uiState.update { it.copy(duplicateContactError = null) }
     }
 
-    fun onRemoveRecipientFromGroup(groupId: String, recipient: Recipient) {
-        undoStack.addLast(_uiState.value.currentScenario)
-        if (undoStack.size > 50) undoStack.removeFirst()
+    /** [undoWithLastEdit]: one Undo takes back this removal together with the edit before it. */
+    fun onRemoveRecipientFromGroup(groupId: String, recipient: Recipient, undoWithLastEdit: Boolean = false) {
+        if (!undoWithLastEdit) {
+            undoStack.addLast(_uiState.value.currentScenario)
+            if (undoStack.size > 50) undoStack.removeFirst()
+        }
         _uiState.update { state ->
             state.copy(currentScenario = state.currentScenario.copy(
                 groups = state.currentScenario.groups.map { g ->

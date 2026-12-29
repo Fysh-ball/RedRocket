@@ -182,13 +182,16 @@ fun Stepper(value: String, lessLabel: String, moreLabel: String, onLess: (() -> 
 fun ChipFlow(modifier: Modifier = Modifier.padding(horizontal = EDGE, vertical = 4.dp), content: @Composable () -> Unit) =
     FlowRow(modifier, Arrangement.spacedBy(8.dp), Arrangement.spacedBy(8.dp)) { content() }
 
-/** Inside an [InBubble] pass look3.chip as [color]. */
+/** Inside an [InBubble] pass look3.chip as [color]. A [problem] stands under the text. */
 @Composable
-fun Chip(text: String, color: Color = look3.grey, onRemove: () -> Unit) = Row(
+fun Chip(text: String, color: Color = look3.grey, problem: String? = null, onRemove: () -> Unit) = Row(
     Modifier.background(color, RoundedCornerShape(24.dp)).padding(start = 14.dp),
     verticalAlignment = Alignment.CenterVertically
 ) {
-    Text(text, Modifier.weight(1f, fill = false).padding(vertical = 6.dp), color = look3.ink, style = type(16, 600))
+    Column(Modifier.weight(1f, fill = false).padding(vertical = 6.dp)) {
+        Text(text, color = look3.ink, style = type(16, 600))
+        if (problem != null) Text(problem, color = look3.redText, style = type(14, 600))
+    }
     CompositionLocalProvider(LocalContentColor provides look3.ink) {
         TapIcon(Look3Icons.Close, "Remove $text", onRemove, size = 20.dp)
     }

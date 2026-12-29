@@ -13,30 +13,29 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import site.fysh.redrocket.model.Group
 import site.fysh.redrocket.ui.MainViewModel
-import site.fysh.redrocket.ui.MessageEditSheet
 import site.fysh.redrocket.ui.PickerDialog
 import site.fysh.redrocket.ui.PickerEntry
 import site.fysh.redrocket.ui.RenameSheet
-import site.fysh.redrocket.ui.count
-import site.fysh.redrocket.ui.rememberMessageFile
 import site.fysh.redrocket.util.smsStats
 
 /** Every group's message and people. The group with the id [shownId] scrolls into view, then [onShown] runs. */
 @Composable
-internal fun PlanGroups(groups: List<Group>, viewModel: MainViewModel, shownId: String?, onShown: () -> Unit) {
+internal fun PlanGroups(
+    groups: List<Group>, viewModel: MainViewModel, shownId: String?, onShown: () -> Unit, onWrite: (String) -> Unit
+) {
     groups.forEach { group ->
         key(group.id) {
-            GroupBlock(group, viewModel, isOneOfMany = groups.size > 1, isShown = group.id == shownId, onShown = onShown)
+            GroupBlock(group, viewModel, isOneOfMany = groups.size > 1, isShown = group.id == shownId, onShown = onShown) { onWrite(group.id) }
         }
     }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun GroupBlock(group: Group, viewModel: MainViewModel, isOneOfMany: Boolean, isShown: Boolean, onShown: () -> Unit) {
-    var isWriting by remember { mutableStateOf(false) }
+private fun GroupBlock(
+    group: Group, viewModel: MainViewModel, isOneOfMany: Boolean, isShown: Boolean, onShown: () -> Unit, onWrite: () -> Unit
+) {
     var isRenaming by remember { mutableStateOf(false) }
-    val loadFile = rememberMessageFile { viewModel.onGroupMessageChange(group.id, it) }
     val place = remember { BringIntoViewRequester() }
     LaunchedEffect(isShown) {
         if (isShown) {
@@ -49,9 +48,9 @@ private fun GroupBlock(group: Group, viewModel: MainViewModel, isOneOfMany: Bool
 
     Column(Modifier.fillMaxWidth().bringIntoViewRequester(place)) {
         Heading("Your phone sends this")
-        OutBubble(group.message.ifBlank { "No message yet" }, onEdit = { isWriting = true })
-        if (group.message.isNotBlank()) Note(count(smsStats(group.message).parts, "text", "texts"), end = true)
-        LinkButton("Load message from a text file", loadFile, Modifier.align(Alignment.End), color = look3.soft)
+        OutBubble(group.message.ifBlank { "No message yet" }, onEdit = onWrite)
+        val parts = smsStats(group.message).parts
+        if (parts > 1) Note("$parts texts", end = true)
 
         Row(
             Modifier.fillMaxWidth().padding(end = if (isOneOfMany) 4.dp else 0.dp),
@@ -64,16 +63,13 @@ private fun GroupBlock(group: Group, viewModel: MainViewModel, isOneOfMany: Bool
         else ChipFlow {
             group.recipients.forEach { person ->
                 key(person.phoneNumber) {
-                    Chip(person.label) { viewModel.onRemoveRecipientFromGroup(group.id, person) }
+                    Chip(person.label, problem = if (person.isValid()) null else "Number does not work") { viewModel.onRemoveRecipientFromGroup(group.id, person) }
                 }
             }
         }
         AddPeopleButton("Add people", existing = group.recipients) { viewModel.onAddRecipientsToGroup(group.id, it) }
     }
 
-    if (isWriting) {
-        MessageEditSheet(group.message, onSave = { viewModel.onGroupMessageChange(group.id, it) }, onDismiss = { isWriting = false })
-    }
     if (isRenaming) {
         RenameSheet("Rename group", group.name, onRename = { viewModel.onRenameGroup(group.id, it) }, onDismiss = { isRenaming = false })
     }

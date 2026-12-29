@@ -164,13 +164,15 @@ private fun ThenAnswers(
     }
 }
 
-/** Red words that open the two ways to add people. [existing] can not be added again. */
+/** Opens the two ways to add people: red words, or with [isMain] the big button. [existing] can not be added again. */
 @Composable
-fun AddPeopleButton(text: String, existing: List<Recipient>, modifier: Modifier = Modifier, onAdd: (List<Recipient>) -> Unit) {
+fun AddPeopleButton(
+    text: String, existing: List<Recipient>, modifier: Modifier = Modifier, isMain: Boolean = false, onAdd: (List<Recipient>) -> Unit
+) {
     val adder = rememberPeopleAdder(existing, onAdd)
     var isOpen by remember { mutableStateOf(false) }
     Box(modifier) {
-        LinkButton(text, { isOpen = true }, icon = Look3Icons.Plus)
+        if (isMain) MainButton(text, { isOpen = true }) else LinkButton(text, { isOpen = true }, icon = Look3Icons.Plus)
         DropdownMenu(isOpen, { isOpen = false }, containerColor = look3.raise) {
             listOf("Choose from contacts" to adder.fromContacts, "Type a phone number" to adder.typeNumber).forEach { (label, open) ->
                 DropdownMenuItem(

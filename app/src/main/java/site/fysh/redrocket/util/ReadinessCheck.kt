@@ -15,8 +15,13 @@ data class ReadinessItem(
     val title: String,
     val level: ReadinessLevel,
     val detail: String,
-    val fix: ReadinessFix = ReadinessFix.NONE
+    val fix: ReadinessFix = ReadinessFix.NONE,
+    /** Texts go out, but someone in a plan gets none. */
+    val isUnfinished: Boolean = false
 )
+
+/** What the new look says in its big words. ALMOST: texts go out, but a plan is unfinished. */
+enum class ReadyState { NOT_READY, ALMOST, SET }
 
 enum class SimStatus { READY, LOCKED, MISSING, NOT_READY, UNSUPPORTED }
 
@@ -43,7 +48,8 @@ object ReadinessCheck {
     private const val RESTRICTED_HINT =
         " Blocked? Open App info, tap the three dots, then \"Allow restricted settings\"."
 
-    fun evaluate(device: DeviceReadiness, scenarios: List<Scenario>, debugMode: Boolean, noun: String = "scenario"): List<ReadinessItem> {
+    /** [isNewLook]: says plan, and calls a battery limit a reminder, since an alert can still send with it on. */
+    fun evaluate(device: DeviceReadiness, scenarios: List<Scenario>, debugMode: Boolean, isNewLook: Boolean = false): List<ReadinessItem> {
         val hint = if (device.mayHaveRestrictedSettings) RESTRICTED_HINT else ""
         return buildList {
             if (debugMode) add(
@@ -57,12 +63,12 @@ object ReadinessCheck {
             )
             // The hint is long, so it is shown once
             add(smsItem(device, if (device.alertAccess) hint else ""))
-            add(simItem(device))
-            add(scenarioItem(scenarios, noun))
+            add(simItem(device, isNewLook))
+            add(if (isNewLook) planItem(scenarios) else scenarioItem(scenarios))
             add(
                 if (device.batteryExempt) ReadinessItem("Battery", ReadinessLevel.OK, "")
-                else ReadinessItem("Battery", ReadinessLevel.NOT_READY,
-                    "Android may stop texts while the phone is locked.", ReadinessFix.BATTERY)
+                else ReadinessItem("Battery", if (isNewLook) ReadinessLevel.CHECK else ReadinessLevel.NOT_READY,
+                    if (isNewLook) heldBack(device.notificationsOn) else "Android may stop texts while the phone is locked.", ReadinessFix.BATTERY)
             )
             add(
                 if (!device.pausedIfUnused) ReadinessItem("Unused app limits", ReadinessLevel.OK, "")
@@ -85,14 +91,20 @@ object ReadinessCheck {
         else -> ReadinessItem("Text messages", ReadinessLevel.OK, "")
     }
 
-    private fun simItem(device: DeviceReadiness): ReadinessItem {
-        fun notReady(detail: String, fix: ReadinessFix = ReadinessFix.NONE) =
+    /** A refused start leaves the texts in the queue, with a notification that sends them on a tap. */
+    private fun heldBack(notificationsOn: Boolean) =
+        "To save battery, Android can hold a text back${if (notificationsOn) " until you tap a notification" else ""}. " +
+            "Allow background use to prevent this."
+
+    private fun simItem(device: DeviceReadiness, isNewLook: Boolean): ReadinessItem {
+        val simFix = if (isNewLook) ReadinessFix.SIM_SETTINGS else ReadinessFix.NONE
+        fun notReady(detail: String, fix: ReadinessFix = simFix) =
             ReadinessItem("SIM card", ReadinessLevel.NOT_READY, detail, fix)
         return when {
-            device.sim == SimStatus.UNSUPPORTED -> notReady("This device can't send texts.")
+            device.sim == SimStatus.UNSUPPORTED -> notReady("This device can't send texts.", ReadinessFix.NONE)
             // Before the SIM state: some phones switch the SIM off in airplane mode
             device.airplaneMode -> notReady("Airplane mode is on.", ReadinessFix.AIRPLANE_MODE)
-            device.sim == SimStatus.MISSING -> notReady("No SIM card found.")
+            device.sim == SimStatus.MISSING -> notReady(if (isNewLook) "No SIM card found. Put one in, or turn on an eSIM." else "No SIM card found.")
             device.sim == SimStatus.LOCKED -> notReady("Locked. Enter its PIN.")
             device.sim == SimStatus.NOT_READY -> notReady("Not working yet. Wait, then check again.")
             device.noDefaultSmsSim -> ReadinessItem("SIM card", ReadinessLevel.CHECK,
@@ -101,7 +113,7 @@ object ReadinessCheck {
         }
     }
 
-    private fun scenarioItem(scenarios: List<Scenario>, noun: String): ReadinessItem {
+    private fun scenarioItem(scenarios: List<Scenario>): ReadinessItem {
         fun item(level: ReadinessLevel, detail: String) =
             ReadinessItem("Contacts and messages", level, detail, ReadinessFix.SCENARIOS)
 
@@ -112,7 +124,7 @@ object ReadinessCheck {
 
         if (complete.isEmpty()) return item(ReadinessLevel.NOT_READY,
             "Add a contact with a valid number, and a message.")
-        if (sendable.isEmpty()) return ReadinessItem("Locked ${noun}s", ReadinessLevel.NOT_READY,
+        if (sendable.isEmpty()) return ReadinessItem("Locked scenarios", ReadinessLevel.NOT_READY,
             "Locked, so won't send: ${quoted(complete.map { it.name })}.", ReadinessFix.SCENARIOS)
 
         val problems = buildList {
@@ -129,7 +141,19 @@ object ReadinessCheck {
 
         val contacts = sendable.flatMap { it.reachable() }.distinctBy { it.getNormalizedNumber() }.size
         return ReadinessItem("Contacts and messages", ReadinessLevel.OK,
-            "${count(contacts, "contact")} in ${count(sendable.size, noun)}")
+            "${count(contacts, "contact")} in ${count(sendable.size, "scenario")}")
+    }
+
+    private fun planItem(plans: List<Scenario>): ReadinessItem {
+        val sending = plans.count { it.canText() }
+        val first = planToFix(plans)
+        if (first == null && sending > 0) return ReadinessItem("Your plans", ReadinessLevel.OK, "${count(sending, "plan")} ready")
+        val problems = (listOfNotNull(first) + plans.filter { it != first }).mapNotNull(::planProblem)
+        return ReadinessItem(
+            "Your plans", if (sending > 0) ReadinessLevel.CHECK else ReadinessLevel.NOT_READY,
+            if (first == null) "Make a plan first." else problems.joinToString(" "), ReadinessFix.SCENARIOS,
+            isUnfinished = sending > 0 && plans.any { !isFinished(it) }
+        )
     }
 
     /** The headline for the whole check. */
@@ -138,9 +162,16 @@ object ReadinessCheck {
         val check = items.count { it.level == ReadinessLevel.CHECK }
         return when {
             notReady > 0 -> "Not ready: $notReady to fix"
+            state(items) == ReadyState.ALMOST -> "Almost set, $check to check"
             check > 0 -> "Ready, $check to check"
             else -> "Ready"
         }
+    }
+
+    fun state(items: List<ReadinessItem>): ReadyState = when {
+        worst(items) == ReadinessLevel.NOT_READY -> ReadyState.NOT_READY
+        items.any { it.isUnfinished } -> ReadyState.ALMOST
+        else -> ReadyState.SET
     }
 
     fun worst(items: List<ReadinessItem>): ReadinessLevel = items.maxOfOrNull { it.level } ?: ReadinessLevel.OK

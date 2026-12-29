@@ -96,7 +96,7 @@ internal fun rememberMessageFile(onLoaded: (String) -> Unit): () -> Unit {
 
 /** Swiping the sheet away keeps what was typed; Cancel puts the old message back. */
 @Composable
-internal fun MessageEditSheet(initialMessage: String, onSave: (String) -> Unit, onDismiss: () -> Unit) {
+internal fun MessageEditSheet(initialMessage: String, onSave: (String) -> Unit, onDismiss: () -> Unit, canLoadFile: Boolean = false) {
     var value by remember { mutableStateOf(TextFieldValue(initialMessage, TextRange(initialMessage.length))) }
     val focusRequester = remember { FocusRequester() }
     val save = { if (value.text != initialMessage) onSave(value.text) }
@@ -122,6 +122,10 @@ internal fun MessageEditSheet(initialMessage: String, onSave: (String) -> Unit, 
             placeholder = { Text("For example: Emergency here. Stay put and call me.") },
             supportingText = { if (value.text.isNotEmpty()) Text(smsLengthLabel(smsStats(value.text))) }
         )
+        if (canLoadFile) {
+            val loadFile = rememberMessageFile { value = TextFieldValue(it, TextRange(it.length)) }
+            TextButton(onClick = loadFile, modifier = Modifier.heightIn(min = 48.dp)) { Text("Load from a text file") }
+        }
         SheetButtons("Save", onConfirm = { save(); close() }, onCancel = close)
     }
 }

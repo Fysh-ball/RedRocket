@@ -38,11 +38,12 @@ import site.fysh.redrocket.ui.MainUiState
 import site.fysh.redrocket.ui.MainViewModel
 import site.fysh.redrocket.ui.ReadinessDialog
 import site.fysh.redrocket.ui.openFix
-import site.fysh.redrocket.ui.readinessLine
 import site.fysh.redrocket.ui.rememberReadiness
 import site.fysh.redrocket.util.ReadinessCheck
 import site.fysh.redrocket.util.ReadinessFix
-import site.fysh.redrocket.util.ReadinessLevel
+import site.fysh.redrocket.util.ReadyState
+import site.fysh.redrocket.util.planToFix
+import site.fysh.redrocket.util.unusedPlan
 
 /**
  * The People tab. [isStatusHidden]: the user put the status of a retrying send away, so the slider is back.
@@ -57,34 +58,35 @@ fun HomePage(
 ) {
     val context = LocalContext.current
     var showChecks by rememberSaveable { mutableStateOf(false) }
-    // The open plan may hold edits that are not saved to the list yet
-    val plans = remember(uiState.scenarios, uiState.currentScenario) {
-        uiState.scenarios.map { if (it.id == uiState.currentScenario.id) uiState.currentScenario else it }
-    }
+    val plans = remember(uiState.scenarios, uiState.currentScenario) { currentPlans(uiState) }
     val people = remember(plans) { homePeople(plans) }
     val isWatching = uiState.isNotificationPermissionGranted
     val isBusy = (uiState.isSending || uiState.showSuccessPopup) && !isStatusHidden
     val isPinned = LocalConfiguration.current.run { screenHeightDp >= 520 && fontScale <= 1.3f }
+    val checks = rememberReadiness(uiState)
+    val state = ReadinessCheck.state(checks)
+    val scene = if (isBusy || isWatching && state != ReadyState.NOT_READY) RocketScene.WATCHING else RocketScene.GROUNDED
+    val fixPlans = { planToFix(plans)?.let { onOpenPlan(it.id) } ?: onNewPlan() }
     val slider = @Composable {
-        if (isBusy) BusyFoot(sentBar(uiState), onOpenDashboard) else LaunchFoot(uiState, plans, onSend = viewModel::initiateManualSend)
+        if (isBusy) BusyFoot(sentBar(uiState), onOpenDashboard) else LaunchFoot(uiState, plans, canTextByHand(checks), onSend = viewModel::initiateManualSend)
     }
 
     Box(if (onTipDone != null) Modifier.clearAndSetSemantics { } else Modifier) {
         Look3Page(
-            status = topColor(if (isWatching || isBusy) RocketScene.WATCHING else RocketScene.GROUNDED),
+            status = topColor(scene),
             foot = { if (isPinned) slider() }, nav = nav, toast = toast, scroll = null
         ) {
             LazyColumn(Modifier.fillMaxSize()) {
                 item(key = "top") {
                     if (isBusy) BusyTop(uiState)
-                    else if (isWatching) WatchingTop(uiState, onOpenChecks = { showChecks = true })
+                    else if (isWatching) ReadyTop(scene, state, topWords(checks), onOpenChecks = { showChecks = true }, onFixPlans = fixPlans)
                     else GroundedTop(
                         onTurnOn = { context.openFix(ReadinessFix.ALERT_ACCESS) }, onOpenChecks = { showChecks = true }
                     )
                 }
                 item(key = "notices") { notices() }
                 item(key = "plans") { PlanTiles(plans, onOpenPlan, onNewPlan) }
-                if (people.isNotEmpty()) item(key = "heading") { Heading(peopleHeading(people)) }
+                if (people.isNotEmpty()) item(key = "heading") { Heading(peopleHeading(people, getTexts = isWatching && phoneStops(checks).isEmpty())) }
                 items(people, key = { "person ${it.number}" }, contentType = { "person" }) { person ->
                     ListRow(person.name, dense = true) { ValueText(person.plans) }
                 }
@@ -93,7 +95,11 @@ fun HomePage(
         }
     }
     if (onTipDone != null) TipOverlay(onTipDone, nav)
-    if (showChecks) ReadinessDialog(uiState, onOpenSettings = { showChecks = false; onOpenSettings() }, onDismiss = { showChecks = false })
+    if (showChecks) {
+        ReadinessDialog(
+            uiState, onOpenSettings = { showChecks = false; onOpenSettings() }, onDismiss = { showChecks = false }, onFixPlans = fixPlans
+        )
+    }
 }
 
 @Composable
@@ -110,17 +116,18 @@ private fun BusyTop(uiState: MainUiState) = TopArt(RocketScene.WATCHING) {
 }
 
 @Composable
-private fun WatchingTop(uiState: MainUiState, onOpenChecks: () -> Unit) {
-    val checks = rememberReadiness(uiState)
-    val isReady = ReadinessCheck.worst(checks) != ReadinessLevel.NOT_READY
-    TopArt(RocketScene.WATCHING) {
-        TopTitle(if (isReady) "Watching for alerts" else "Not ready yet")
-        Row(
-            Modifier.offset(y = (-6).dp).widthIn(max = 240.dp).clickable(role = Role.Button, onClick = onOpenChecks).heightIn(min = 48.dp),
-            horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(readinessLine(checks), Modifier.weight(1f, fill = false))
-            Icon(Look3Icons.Chevron, null, Modifier.size(24.dp), tint = LocalContentColor.current)
+private fun ReadyTop(scene: RocketScene, state: ReadyState, words: TopWords, onOpenChecks: () -> Unit, onFixPlans: () -> Unit) = TopArt(scene) {
+    TopTitle(words.title)
+    if (state == ReadyState.SET) Text("Watching for alerts.", Modifier.padding(top = 6.dp))
+    Column(Modifier.offset(y = (-6).dp).widthIn(max = 240.dp)) {
+        words.lines.forEach { line ->
+            Row(
+                Modifier.clickable(role = Role.Button, onClick = if (line.opensPlan) onFixPlans else onOpenChecks).heightIn(min = 48.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(line.text, Modifier.weight(1f, fill = false).padding(vertical = 6.dp), style = type(if (state == ReadyState.SET) 15 else 16))
+                Icon(Look3Icons.Chevron, null, Modifier.size(24.dp), tint = LocalContentColor.current)
+            }
         }
     }
 }

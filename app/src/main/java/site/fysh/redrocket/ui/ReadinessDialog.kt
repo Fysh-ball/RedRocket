@@ -60,15 +60,16 @@ fun rememberReadiness(uiState: MainUiState, refresh: Int = 0): List<ReadinessIte
     var device by remember { mutableStateOf<DeviceReadiness?>(null) }
     val current = device ?: ReadinessReader.read(context).also { device = it }
     LaunchedEffect(focused, refresh) { device = ReadinessReader.read(context) }
-    return remember(current, uiState.scenarios, uiState.currentScenario, uiState.isDebugEnabled, uiState.planNoun) {
+    return remember(current, uiState.scenarios, uiState.currentScenario, uiState.isDebugEnabled, uiState.classicLook) {
         // The open scenario may hold edits that are not saved to the list yet
         val scenarios = uiState.scenarios.map { if (it.id == uiState.currentScenario.id) uiState.currentScenario else it }
-        ReadinessCheck.evaluate(current, scenarios, uiState.isDebugEnabled, uiState.planNoun)
+        ReadinessCheck.evaluate(current, scenarios, uiState.isDebugEnabled, isNewLook = !uiState.classicLook)
     }
 }
 
+/** With [onFixPlans] the button for a plan opens it; without, it only closes this dialog. */
 @Composable
-fun ReadinessDialog(uiState: MainUiState, onOpenSettings: () -> Unit, onDismiss: () -> Unit) {
+fun ReadinessDialog(uiState: MainUiState, onOpenSettings: () -> Unit, onDismiss: () -> Unit, onFixPlans: (() -> Unit)? = null) {
     Dialog(onDismissRequest = onDismiss) {
         var refresh by remember { mutableIntStateOf(0) }
         val items = rememberReadiness(uiState, refresh)
@@ -109,11 +110,14 @@ fun ReadinessDialog(uiState: MainUiState, onOpenSettings: () -> Unit, onDismiss:
                     verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
                     items.forEach { item ->
-                        ReadinessRow(item, plansPlace = if (uiState.classicLook) "Alert System" else "People") {
+                        ReadinessRow(item, plansLabel = if (onFixPlans != null) "Fix the plan" else "Fix in Alert System") {
                             when (item.fix) {
                                 ReadinessFix.SMS_PERMISSION ->
                                     smsLauncher.launch(arrayOf(Manifest.permission.SEND_SMS, Manifest.permission.RECEIVE_SMS))
-                                ReadinessFix.SCENARIOS -> onDismiss()
+                                ReadinessFix.SCENARIOS -> {
+                                    onDismiss()
+                                    onFixPlans?.invoke()
+                                }
                                 ReadinessFix.APP_SETTINGS -> onOpenSettings()
                                 else -> context.openFix(item.fix)
                             }
@@ -137,7 +141,7 @@ fun ReadinessDialog(uiState: MainUiState, onOpenSettings: () -> Unit, onDismiss:
 }
 
 @Composable
-private fun ReadinessRow(item: ReadinessItem, plansPlace: String, onFix: () -> Unit) {
+private fun ReadinessRow(item: ReadinessItem, plansLabel: String, onFix: () -> Unit) {
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Icon(
             item.level.icon(),
@@ -161,11 +165,11 @@ private fun ReadinessRow(item: ReadinessItem, plansPlace: String, onFix: () -> U
                 ReadinessFix.ALERT_ACCESS -> "Turn on access"
                 ReadinessFix.SMS_PERMISSION -> "Allow texts"
                 ReadinessFix.AIRPLANE_MODE -> "Turn it off"
-                ReadinessFix.SIM_SETTINGS -> "Choose a SIM"
+                ReadinessFix.SIM_SETTINGS -> if (item.level == ReadinessLevel.NOT_READY) "Open SIM settings" else "Choose a SIM"
                 ReadinessFix.BATTERY -> "Allow background use"
                 ReadinessFix.APP_INFO -> "Open App info"
                 ReadinessFix.NOTIFICATIONS -> "Turn on notifications"
-                ReadinessFix.SCENARIOS -> "Fix in $plansPlace"
+                ReadinessFix.SCENARIOS -> plansLabel
                 ReadinessFix.APP_SETTINGS -> "Open Settings"
             }
             if (label != null) {

@@ -6,6 +6,7 @@ import org.junit.Test
 import site.fysh.redrocket.model.Recipient
 import site.fysh.redrocket.ui.TriggerPreset
 import site.fysh.redrocket.ui.localizedTriggerPresets
+import site.fysh.redrocket.util.joined
 
 /** Expected texts come from the locked sample, prototypes/three-looks/look-3.html at c605d43. */
 class PlanDraftTest {
