@@ -9,6 +9,7 @@ import android.util.Log
 import androidx.core.app.NotificationCompat
 import site.fysh.redrocket.BuildConfig
 import site.fysh.redrocket.EmergencyApp
+import site.fysh.redrocket.R
 import site.fysh.redrocket.model.Scenario
 import site.fysh.redrocket.service.EmergencySendingService
 import site.fysh.redrocket.ui.MainActivity
@@ -36,7 +37,7 @@ object NotificationHelper {
             val notif = NotificationCompat.Builder(app, EmergencySendingService.CHANNEL_ID)
                 .setContentTitle("Red Rocket heard the test alert")
                 .setContentText(text)
-                .setSmallIcon(android.R.drawable.ic_dialog_info)
+                .setSmallIcon(R.drawable.ic_notification)
                 .setOnlyAlertOnce(true)  // the same test can arrive by radio and as a notification
                 .setAutoCancel(true)
                 .setContentIntent(openApp)
@@ -77,7 +78,7 @@ object NotificationHelper {
         val notif = NotificationCompat.Builder(context, DEBUG_CHANNEL_ID)
             .setContentTitle(title)
             .setContentText(body)
-            .setSmallIcon(android.R.drawable.ic_dialog_alert)
+            .setSmallIcon(R.drawable.ic_notification)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setAutoCancel(true)

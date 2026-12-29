@@ -15,6 +15,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import site.fysh.redrocket.BuildConfig
 import site.fysh.redrocket.EmergencyApp
+import site.fysh.redrocket.R
 import site.fysh.redrocket.model.ResponseRecord
 import site.fysh.redrocket.util.RegionSettings
 import site.fysh.redrocket.util.maskPhone
@@ -575,7 +576,7 @@ class SmsResponseReceiver : BroadcastReceiver() {
         val notifId = notifIdCounter.getAndIncrement()
 
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle("Response Received")
             .setContentText("$recipientName: $responseText")
             .setPriority(priority)

@@ -7,6 +7,7 @@ import android.os.IBinder
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import site.fysh.redrocket.EmergencyApp
+import site.fysh.redrocket.R
 import site.fysh.redrocket.model.SendState
 import site.fysh.redrocket.queue.MessageStatus
 import site.fysh.redrocket.ui.openSendingIntent
@@ -63,7 +64,7 @@ class EmergencySendingService : Service() {
                 val notification = NotificationCompat.Builder(context, CHANNEL_ID)
                     .setContentTitle("Emergency messages NOT sent yet")
                     .setContentText("Android blocked sending. Tap here to send now.")
-                    .setSmallIcon(android.R.drawable.ic_dialog_alert)
+                    .setSmallIcon(R.drawable.ic_notification)
                     .setPriority(NotificationCompat.PRIORITY_MAX)
                     .setCategory(NotificationCompat.CATEGORY_ALARM)
                     .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
@@ -95,7 +96,7 @@ class EmergencySendingService : Service() {
                     .setContentTitle("Emergency messages were NOT sent")
                     .setContentText(text)
                     .setStyle(NotificationCompat.BigTextStyle().bigText(text))
-                    .setSmallIcon(android.R.drawable.ic_dialog_alert)
+                    .setSmallIcon(R.drawable.ic_notification)
                     .setPriority(NotificationCompat.PRIORITY_HIGH)
                     .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
                     .setAutoCancel(true)
@@ -311,7 +312,7 @@ class EmergencySendingService : Service() {
                     val completionNotif = NotificationCompat.Builder(this, CHANNEL_ID)
                         .setContentTitle("Red Rocket: Complete")
                         .setContentText(completionText)
-                        .setSmallIcon(android.R.drawable.ic_dialog_info)
+                        .setSmallIcon(R.drawable.ic_notification)
                         .setAutoCancel(true)
                         .setPriority(NotificationCompat.PRIORITY_HIGH)
                         .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
@@ -351,7 +352,7 @@ class EmergencySendingService : Service() {
                 sendState == SendState.LAZARUS -> "Trying again"
                 else -> "Sending texts"
             })
-            .setSmallIcon(android.R.drawable.ic_dialog_alert)
+            .setSmallIcon(R.drawable.ic_notification)
             .setOngoing(!isDone)
             .setOnlyAlertOnce(true)
             .setContentIntent(openPendingIntent)
