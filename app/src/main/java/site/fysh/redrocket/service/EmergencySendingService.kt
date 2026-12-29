@@ -7,13 +7,13 @@ import android.os.IBinder
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import site.fysh.redrocket.EmergencyApp
-import site.fysh.redrocket.R
 import site.fysh.redrocket.model.SendState
 import site.fysh.redrocket.queue.MessageStatus
 import site.fysh.redrocket.ui.openSendingIntent
 import site.fysh.redrocket.queue.QueueStatus
 import kotlinx.coroutines.*
 import site.fysh.redrocket.utils.AppLogger
+import site.fysh.redrocket.utils.NotificationHelper
 
 class EmergencySendingService : Service() {
 
@@ -61,10 +61,9 @@ class EmergencySendingService : Service() {
                     context, 3, startIntent,
                     PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
                 )
-                val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+                val notification = NotificationHelper.builder(context, CHANNEL_ID)
                     .setContentTitle("Emergency messages NOT sent yet")
                     .setContentText("Android blocked sending. Tap here to send now.")
-                    .setSmallIcon(R.drawable.ic_notification)
                     .setPriority(NotificationCompat.PRIORITY_MAX)
                     .setCategory(NotificationCompat.CATEGORY_ALARM)
                     .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
@@ -92,11 +91,10 @@ class EmergencySendingService : Service() {
                     context, 4, Intent(context, site.fysh.redrocket.ui.MainActivity::class.java),
                     PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
                 )
-                val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+                val notification = NotificationHelper.builder(context, CHANNEL_ID)
                     .setContentTitle("Emergency messages were NOT sent")
                     .setContentText(text)
                     .setStyle(NotificationCompat.BigTextStyle().bigText(text))
-                    .setSmallIcon(R.drawable.ic_notification)
                     .setPriority(NotificationCompat.PRIORITY_HIGH)
                     .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
                     .setAutoCancel(true)
@@ -309,10 +307,9 @@ class EmergencySendingService : Service() {
                         openSendingIntent(this),
                         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
                     )
-                    val completionNotif = NotificationCompat.Builder(this, CHANNEL_ID)
+                    val completionNotif = NotificationHelper.builder(this, CHANNEL_ID)
                         .setContentTitle("Red Rocket: Complete")
                         .setContentText(completionText)
-                        .setSmallIcon(R.drawable.ic_notification)
                         .setAutoCancel(true)
                         .setPriority(NotificationCompat.PRIORITY_HIGH)
                         .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
@@ -345,14 +342,13 @@ class EmergencySendingService : Service() {
 
         val isDone = status != null && status.totalEnqueued > 0 && status.remaining == 0
 
-        val builder = NotificationCompat.Builder(this, CHANNEL_ID)
+        val builder = NotificationHelper.builder(this, CHANNEL_ID)
             .setContentTitle(when {
                 isDone && status.successCount == 0 -> "Nothing was sent"
                 isDone -> "Texts sent"
                 sendState == SendState.LAZARUS -> "Trying again"
                 else -> "Sending texts"
             })
-            .setSmallIcon(R.drawable.ic_notification)
             .setOngoing(!isDone)
             .setOnlyAlertOnce(true)
             .setContentIntent(openPendingIntent)

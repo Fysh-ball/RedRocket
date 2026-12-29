@@ -5,7 +5,6 @@ import android.content.Context
 import android.content.Intent
 import android.util.Log
 import site.fysh.redrocket.EmergencyApp
-import site.fysh.redrocket.R
 import site.fysh.redrocket.model.PastAlert
 import android.content.pm.PackageManager
 import androidx.core.content.ContextCompat
@@ -282,8 +281,7 @@ class EmergencyBroadcastReceiver : BroadcastReceiver() {
                         if (!TestAlertGate.sentRecently()) NotificationHelper.showTestAlertHeard(app, allScenarios)
                     } else if (allScenarios.isEmpty() || allScenarios.none { it.isValid() }) {
                         val nm = context.getSystemService(android.app.NotificationManager::class.java)
-                        val notif = androidx.core.app.NotificationCompat.Builder(context, "emergency_sending_channel")
-                            .setSmallIcon(R.drawable.ic_notification)
+                        val notif = NotificationHelper.builder(context, "emergency_sending_channel")
                             .setContentTitle("Emergency Broadcast Received")
                             .setContentText("No scenarios configured. Open Red Rocket to set up.")
                             .setPriority(androidx.core.app.NotificationCompat.PRIORITY_HIGH)

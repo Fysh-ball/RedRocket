@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.util.Log
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import site.fysh.redrocket.BuildConfig
 import site.fysh.redrocket.EmergencyApp
 import site.fysh.redrocket.R
@@ -21,6 +22,11 @@ object NotificationHelper {
     private const val DEBUG_NOTIFICATION_ID = 200
     private const val TEST_ALERT_NOTIFICATION_ID = 201
 
+    fun builder(context: Context, channelId: String): NotificationCompat.Builder =
+        NotificationCompat.Builder(context, channelId)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setColor(ContextCompat.getColor(context, R.color.logo_red))
+
     /**
      * An official test alert arrived and no one was texted. It proves that this phone receives
      * alerts, so say so, and say whether a real one would have been sent.
@@ -34,10 +40,9 @@ object NotificationHelper {
                 app, 5, Intent(app, MainActivity::class.java),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
             )
-            val notif = NotificationCompat.Builder(app, EmergencySendingService.CHANNEL_ID)
+            val notif = builder(app, EmergencySendingService.CHANNEL_ID)
                 .setContentTitle("Red Rocket heard the test alert")
                 .setContentText(text)
-                .setSmallIcon(R.drawable.ic_notification)
                 .setOnlyAlertOnce(true)  // the same test can arrive by radio and as a notification
                 .setAutoCancel(true)
                 .setContentIntent(openApp)
@@ -75,10 +80,9 @@ object NotificationHelper {
         val title = "Red Rocket: Debug Mode ON"
         val body = "Real SMS is disabled. Messages will NOT be sent to real recipients."
 
-        val notif = NotificationCompat.Builder(context, DEBUG_CHANNEL_ID)
+        val notif = builder(context, DEBUG_CHANNEL_ID)
             .setContentTitle(title)
             .setContentText(body)
-            .setSmallIcon(R.drawable.ic_notification)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setAutoCancel(true)

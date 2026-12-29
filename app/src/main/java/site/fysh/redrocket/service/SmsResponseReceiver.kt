@@ -15,12 +15,12 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import site.fysh.redrocket.BuildConfig
 import site.fysh.redrocket.EmergencyApp
-import site.fysh.redrocket.R
 import site.fysh.redrocket.model.ResponseRecord
 import site.fysh.redrocket.util.RegionSettings
 import site.fysh.redrocket.util.maskPhone
 import site.fysh.redrocket.util.normalizePhone
 import site.fysh.redrocket.utils.AppLogger
+import site.fysh.redrocket.utils.NotificationHelper
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -575,8 +575,7 @@ class SmsResponseReceiver : BroadcastReceiver() {
         val priority = if (responseCode == 3) NotificationCompat.PRIORITY_MAX else NotificationCompat.PRIORITY_HIGH
         val notifId = notifIdCounter.getAndIncrement()
 
-        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_notification)
+        val notification = NotificationHelper.builder(context, CHANNEL_ID)
             .setContentTitle("Response Received")
             .setContentText("$recipientName: $responseText")
             .setPriority(priority)
