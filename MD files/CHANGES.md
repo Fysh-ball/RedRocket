@@ -2,6 +2,12 @@
 
 ---
 
+## v2.4.0 - New look and logo (2026-12-29)
+
+Red Rocket has a new look and a new logo. Setup now ends with a “Finish setup” button.
+
+---
+
 ## v2.3.0 - One text after a restart (2026-12-26)
 
 ### Fixed
