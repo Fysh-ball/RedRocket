@@ -2,6 +2,43 @@
 
 ---
 
+## v2.3.0 - One text after a restart (2026-12-26)
+
+### Fixed
+- SmsSender.kt / OutageHold.kt: a text sent without signal arrived twice when the phone restarted before the signal returned. The phone's messaging app had kept the first copy through the restart, and Red Rocket sent its own. Fix: without signal and Wi-Fi, Red Rocket keeps the text itself, so there is one copy and Stop can still cancel it.
+- LazarusRetrySystem.kt: the wait between tries, up to 5 minutes, now ends when the signal returns.
+
+### Added
+- `android.permission.ACCESS_NETWORK_STATE`, to see whether Wi-Fi is connected. Android grants it without asking.
+
+---
+
+## v2.3.0 - Fewer boxes (2026-12-26)
+
+Not yet tested on a phone.
+
+### Changed
+- ScreenSection.kt (was SectionCard.kt): the setup page's sections have a thin line above them instead of a card. Alert words, people and the message no longer have an outline. The group and region pickers are plain rows; the scenario picker keeps its box. Buttons are unchanged.
+- SettingsDialog.kt: "Theme" and "Watch for" are one line each. "Send on test alerts" has a shorter hint; the reminder to turn on test alerts in the phone's settings shows once it is on.
+
+### Fixed
+- FalseAlarmDetector.kt: an official test that starts with "This is a scheduled test", as Alberta sent in November 2025, was treated as a real alert. Fix: it counts as a test.
+
+---
+
+## v2.3.0 - Failed alerts and private text (2026-12-24)
+
+Not yet tested on a device.
+
+### Fixed
+- EmergencyBroadcastReceiver.kt / EmergencyNotificationListener.kt: an alert that failed while being processed was only in the phone's system log. Fix: the Dashboard's Logs show it as "Alert failed" with the cause.
+- FalseAlarmDetector.kt: the first 140 characters of each checked message went to the phone's system log. Fix: only the length is logged.
+
+### Added
+- Robolectric, for tests only: the new tests run the real receiver, listener and database.
+
+---
+
 ## v2.3.0 - Government tests (2026-12-23)
 
 Not yet tested on a device.

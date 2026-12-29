@@ -96,6 +96,7 @@ class ReadinessCheckTest {
         val locked = home.copy(id = "x", name = "Work", isLocked = true)
         val all = check(scenarios = listOf(locked)).problem()
         assertEquals(ReadinessLevel.NOT_READY, all.level)
+        assertEquals("Locked scenarios", all.title)
         assertEquals("Locked, so won't send: \"Work\".", all.detail)
 
         val some = check(scenarios = listOf(home, locked)).problem()

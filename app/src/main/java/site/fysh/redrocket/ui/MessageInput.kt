@@ -77,7 +77,7 @@ fun MessageInput(
         else Text(
             message,
             style = MaterialTheme.typography.bodyLarge,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 14.dp)
+            modifier = Modifier.padding(end = 12.dp, top = 14.dp, bottom = 14.dp)
         )
     }
 

@@ -398,9 +398,9 @@ class MainViewModel(
                     val elapsed = (System.currentTimeMillis() - sendStartTime) / 1000
 
                     val indicators = when {
-                        status.retrySize > 0 -> StatusIndicators(retrying = true)
-                        status.primarySize > 0 -> StatusIndicators(sending = true)
-                        processed > 0 && remaining == 0 && failedCount > 0 -> StatusIndicators(failed = true)
+                        status.isRetrying -> StatusIndicators(retrying = true)
+                        remaining > 0 -> StatusIndicators(sending = true)
+                        processed > 0 && failedCount > 0 -> StatusIndicators(failed = true)
                         else -> StatusIndicators()
                     }
 

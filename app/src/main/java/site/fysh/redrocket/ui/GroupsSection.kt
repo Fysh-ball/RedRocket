@@ -54,12 +54,13 @@ fun GroupsSection(
     var showPicker by remember { mutableStateOf(false) }
     var renaming by remember { mutableStateOf<Group?>(null) }
 
-    SectionCard(title = "Text these people") {
+    ScreenSection(title = "Text these people") {
         PickerField(
             name = selectedGroup?.name ?: "Choose a group",
             openLabel = "Choose a group",
             onOpen = { showPicker = true },
             onRename = { renaming = selectedGroup },
+            boxed = false,
             modifier = groupHeaderModifier
         )
         if (selectedGroup != null) {
@@ -75,7 +76,7 @@ fun GroupsSection(
 
     if (selectedGroup != null) {
         key(selectedGroup.id) {
-            SectionCard(
+            SubSection(
                 title = "With this message",
                 modifier = messageInputModifier
             ) {

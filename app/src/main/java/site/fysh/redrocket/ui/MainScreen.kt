@@ -261,7 +261,7 @@ fun MainScreen(viewModel: MainViewModel) {
                 // clearing any stale local draft state (typed-but-not-committed text, open dialogs).
                 key(uiState.currentScenario.id) {
                     // Alert filters
-                    SectionCard(
+                    ScreenSection(
                         title = "When an alert mentions",
                         modifier = Modifier.bringIntoViewRequester(triggerInView)
                             .onGloballyPositioned { triggerBoundsRect = it.boundsInRoot() }
@@ -284,7 +284,7 @@ fun MainScreen(viewModel: MainViewModel) {
                         )
                     }
 
-                    // Two cards: the group's contacts, then its message
+                    // The group's contacts, then its message
                     GroupsSection(
                         scenario = uiState.currentScenario,
                         onAddGroup = { viewModel.onAddGroup() },

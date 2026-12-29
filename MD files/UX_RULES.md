@@ -179,7 +179,7 @@ Shown during active send or countdown:
 
 - Hidden actions
 - Inconsistent button sizes
-- Text fields without clear visual boundaries
+- Text fields without clear visual boundaries. On the setup page, chips and the message are shown without a box; tapping them opens a sheet whose text field has one
 - AlertDialog for keyboard input
 - UI elements that conditionally vanish (hiding is OK, removing is not)
 - Scroll positions that jump unexpectedly

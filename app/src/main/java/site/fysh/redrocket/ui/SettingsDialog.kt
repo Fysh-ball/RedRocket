@@ -23,6 +23,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Remove
@@ -148,7 +149,8 @@ fun SettingsDialog(
                     Section("Alerts") {
                         ChoiceRow("Watch for", SENSITIVITIES, uiState.alertSensitivity, onAlertSensitivityChange)
                         SwitchRow(
-                            "Send on test alerts", "Official tests text everyone in your unlocked scenarios, marked TEST ONLY. Also turn on test alerts in your phone's settings.",
+                            "Send on test alerts", if (uiState.allowTestAlerts) "Texts real people, marked TEST ONLY. Also turn on test alerts in your phone's settings."
+                            else "Texts real people, marked TEST ONLY",
                             uiState.allowTestAlerts, onAllowTestAlertsToggle
                         )
                         SwitchRow("Watch all apps", "May cause false alarms", uiState.isWideSpreadEnabled, onWideSpreadToggle)
@@ -266,18 +268,24 @@ private fun SwitchRow(title: String, hint: String?, checked: Boolean, onChange: 
 @Composable
 private fun <T> ChoiceRow(title: String, options: List<Pair<T, String>>, selected: T, onSelect: (T) -> Unit) {
     var expanded by remember { mutableStateOf(false) }
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .clickable(onClickLabel = "Change", role = Role.DropdownList) { expanded = true },
+        verticalAlignment = Alignment.CenterVertically
+    ) {
         Text(title, style = MaterialTheme.typography.bodyLarge)
-        Box {
-            OutlinedButton(
-                onClick = { expanded = true },
-                shape = MaterialTheme.shapes.medium,
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
-                contentPadding = PaddingValues(horizontal = 16.dp),
-                modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)
-            ) {
-                Text(options.first { it.first == selected }.second, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-                Icon(Icons.Default.KeyboardArrowDown, contentDescription = "Change")
+        Box(modifier = Modifier.weight(1f).padding(start = 16.dp), contentAlignment = Alignment.CenterEnd) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    options.first { it.first == selected }.second,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.End,
+                    modifier = Modifier.weight(1f)
+                )
+                Icon(Icons.Default.ArrowDropDown, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
                 options.forEach { (value, label) ->

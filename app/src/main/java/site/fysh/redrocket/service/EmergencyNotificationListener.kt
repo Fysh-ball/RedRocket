@@ -40,6 +40,7 @@ class EmergencyNotificationListener : NotificationListenerService() {
 
     private val exceptionHandler = CoroutineExceptionHandler { _, throwable ->
         Log.e(TAG, "Uncaught exception in notification listener scope", throwable)
+        logFailure(throwable)
     }
 
     // Initialized as cancelled so no work runs until onListenerConnected() creates a live scope.
@@ -127,7 +128,13 @@ class EmergencyNotificationListener : NotificationListenerService() {
             }
         } catch (e: Exception) {
             Log.e(TAG, "Error processing incoming notification", e)
+            logFailure(e)
         }
+    }
+
+    private fun logFailure(cause: Throwable) {
+        AppLogger.log(app.database, app.appScope, "alert_failed",
+            "Notification could not be processed, texts may not have been sent: $cause")
     }
 
     private suspend fun processNotification(packageName: String, content: String) {

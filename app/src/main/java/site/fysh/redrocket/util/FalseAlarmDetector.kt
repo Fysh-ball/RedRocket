@@ -292,6 +292,7 @@ object FalseAlarmDetector {
         "this is a test",
         "this is only a test",
         "this is just a test",
+        "this is a scheduled test",
         "this is a drill",
         "this is only a drill",
         "this is just a drill",
@@ -720,7 +721,7 @@ object FalseAlarmDetector {
             return false
         }
 
-        Log.d(TAG, "EVALUATING [trusted=$isTrustedSource sensitivity=$sensitivity threshold=$threshold]: \"${content.take(140)}\"")
+        Log.d(TAG, "EVALUATING [trusted=$isTrustedSource sensitivity=$sensitivity threshold=$threshold]: ${content.length} chars")
 
         // Step 0: AMBER Block - must stay first, or the Hard Override would send on "take shelter" etc.
         if (AMBER_PHRASES.hitIn(content) != null) {

@@ -295,6 +295,8 @@ class EmergencyBroadcastReceiver : BroadcastReceiver() {
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Error processing cell broadcast", e)
+                AppLogger.log(app.database, app.appScope, "alert_failed",
+                    "Cell broadcast could not be processed, texts may not have been sent: $e")
             } finally {
                 if (wakeLock?.isHeld == true) wakeLock.release()
                 pendingResult.finish()

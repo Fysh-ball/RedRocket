@@ -112,8 +112,8 @@ object ReadinessCheck {
 
         if (complete.isEmpty()) return item(ReadinessLevel.NOT_READY,
             "Add a contact with a valid number, and a message.")
-        if (sendable.isEmpty()) return item(ReadinessLevel.NOT_READY,
-            "Locked, so won't send: ${quoted(complete.map { it.name })}.")
+        if (sendable.isEmpty()) return ReadinessItem("Locked scenarios", ReadinessLevel.NOT_READY,
+            "Locked, so won't send: ${quoted(complete.map { it.name })}.", ReadinessFix.SCENARIOS)
 
         val problems = buildList {
             val locked = complete - sendable.toSet()

@@ -100,6 +100,7 @@ android {
         // AlertEnricher logs on the degraded path. Unmocked android.util.Log
         // throws in JVM unit tests, which would fail the test for the wrong reason.
         unitTests.isReturnDefaultValues = true
+        unitTests.isIncludeAndroidResources = true
     }
 }
 
@@ -141,6 +142,7 @@ dependencies {
 
     testImplementation(libs.junit)
     testImplementation(libs.org.json)
+    testImplementation(libs.robolectric)
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)
     androidTestImplementation(platform(libs.androidx.compose.bom))

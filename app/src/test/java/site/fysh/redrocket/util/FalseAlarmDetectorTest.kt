@@ -99,4 +99,13 @@ class FalseAlarmDetectorTest {
         }
         assertFalse(FalseAlarmDetector.shouldTrigger("AMBER Alert. $plain", emptyList(), true, allowTestAlerts = true))
     }
+
+    // First lines of the real alerts from an Alberta phone's history, 2025 and 2026
+    @Test
+    fun albertaSystemTestsAreTestsAndRealAlbertaAlertsAreNot() {
+        assertTrue(FalseAlarmDetector.isTestAlert("EMERGENCY ALERT / ALERTE D’URGENCE This is a test of the Alberta Emergency Alert system."))
+        assertTrue(FalseAlarmDetector.isTestAlert("EMERGENCY ALERT / ALERTE D’URGENCE This is a scheduled test of the Alberta Emergency Alert system."))
+        assertFalse(FalseAlarmDetector.isTestAlert("EMERGENCY ALERT / ALERTE D’URGENCE This is an Alberta Emergency Alert. Valleyview RCMP have issued"))
+        assertFalse(FalseAlarmDetector.isTestAlert("EMERGENCY ALERT / ALERTE D’URGENCE Environment Canada: DESTRUCTIVE WINDS in this mobile coverage"))
+    }
 }

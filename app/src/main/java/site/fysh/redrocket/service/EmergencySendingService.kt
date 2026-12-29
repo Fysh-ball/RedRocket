@@ -197,7 +197,7 @@ class EmergencySendingService : Service() {
                     val statusText = when {
                         status.totalEnqueued == 0 -> "Getting ready"
                         status.primarySize > 0 -> "Sending texts"
-                        status.retrySize > 0 -> "Trying again"
+                        status.isRetrying -> "Trying again"
                         status.processed > 0 && status.remaining == 0 -> "Texts sent"
                         else -> "Sending texts"
                     }
@@ -414,11 +414,6 @@ class EmergencySendingService : Service() {
         Log.d(TAG, "Service destroyed")
         isRunning = false
         serviceScope.cancel()
-        // Clear pending SMS callbacks so SmsDeliveryReceiver doesn't hold stale lambdas
-        // referencing the now-dead coroutine scope.
-        val abandoned = SmsDeliveryReceiver.pendingSent.size
-        if (abandoned > 0) Log.w(TAG, "Abandoned $abandoned pending SMS callbacks on destroy")
-        SmsDeliveryReceiver.pendingSent.clear()
         getSystemService(NotificationManager::class.java)?.cancel(NOTIFICATION_ID)
         stopForeground(STOP_FOREGROUND_REMOVE)
         EmergencyWidget.pushUpdate(this)

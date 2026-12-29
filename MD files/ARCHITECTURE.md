@@ -129,8 +129,15 @@ Transitions:
 - Splits long messages into multipart SMS automatically
 - Appends: "Reply: 1=Safe, 2=Safe+updates, 3=EMERGENCY"
 - 30-second PendingIntent timeout - timeout = treated as failure (Lazarus will retry)
+- `OutageHold` keeps a text in the app's queue while the phone has no signal and no Wi-Fi. A text handed over then is kept by the phone's messaging app, even through a restart, and arrives as a second copy. Airplane mode holds it for as long as it is on; otherwise the hold ends after 10 minutes, in case the phone reports its signal wrongly
+- `UnconfirmedTexts` holds back a second copy of a text Android accepted but has not reported on
 - Reports results to AdaptiveSendController
 - File: `service/SmsSender.kt`
+
+### PhoneSignal
+- Tells the sender whether the phone has signal, Wi-Fi (texts can go out over Wi-Fi calling) or neither, and tells the retry system when the signal returns
+- Wi-Fi check needs `ACCESS_NETWORK_STATE`, which Android grants without asking
+- File: `service/PhoneSignal.kt`
 
 ### MockSmsSender (debug mode only)
 - Simulates SMS sending with configurable failure rate
@@ -156,6 +163,7 @@ Transitions:
 - Activated when primary queue exhausted but retry queue has failures
 - No retry-count limit - failed messages go to the end of the retry queue and are given up 4 hours after they were queued
 - Wait between passes (Keep Trying = ON): 5s, doubling to 5 minutes, back to 5s after any success
+- When the signal returns, the wait ends at once and starts over at 5s
 - The wait ends early when new messages arrive, the retry queue empties or Keep Trying is turned off; new messages are sent first
 - Exits when the retry queue is empty, new messages are waiting, or Keep Trying = OFF (after one pass; the rest is marked failed)
 - `SendWakeLock` keeps the CPU awake while sending and lets the phone sleep during waits of 1 minute or more, woken by an alarm. In deep sleep Android may deliver that alarm several minutes late

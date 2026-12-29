@@ -65,20 +65,22 @@ fun TutorialSpotlightOverlay(
         prevComplete.value = isComplete
     }
 
+    val density = LocalDensity.current
+    // Parts without a box of their own need some room around their text
+    val room = with(density) { 6.dp.toPx() }
     val targetBounds = when (stepIndex) {
         0, 1 -> scenarioBounds
-        2 -> triggerBounds
-        3 -> groupHeaderBounds
-        4 -> messageBounds
+        2 -> triggerBounds?.inflate(room)
+        3 -> groupHeaderBounds?.inflate(room)
+        4 -> messageBounds?.inflate(room)
         5 -> tabBarBounds
         else -> null
     }
-    val density = LocalDensity.current
     // Match the corner radius of the highlighted element for each step
     val spotlightCornerPx = with(density) {
         when (stepIndex) {
             0, 1, 3 -> 12.dp.toPx()  // PickerField: shapes.medium
-            2, 4    -> 16.dp.toPx()  // SectionCard: shapes.large
+            2, 4    -> 16.dp.toPx()  // A section: rounded a little more
             else -> 0f  // Full tab bar — flat edges align exactly with the HorizontalDivider line
         }
     }

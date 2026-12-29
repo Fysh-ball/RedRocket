@@ -6,10 +6,16 @@ import site.fysh.redrocket.util.maskPhone
 import site.fysh.redrocket.queue.MessageQueueManager
 import site.fysh.redrocket.queue.MessageStatus
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.min
@@ -21,6 +27,7 @@ import kotlin.math.min
  *  - Failures go to END of retry queue - no retry-count limit
  *  - After each complete pass: if isKeepTrying=ON, wait with exponential backoff and loop again
  *  - If isKeepTrying=OFF, stop after the first complete pass and move remaining to failed queue
+ *  - When the signal returns, the wait ends and the backoff starts over
  *  - A message is given up RETRY_WINDOW_MS after it was queued: an outage can last hours
  *  - Returns early when new messages arrive, so the service sends those first and then comes back
  *
@@ -30,6 +37,7 @@ class LazarusRetrySystem(
     private val queueManager: MessageQueueManager,
     private val adaptiveController: AdaptiveSendController,
     private val sleep: suspend (Long) -> Unit = { delay(it) },
+    private val signalReturns: Flow<Unit> = emptyFlow(),
     private val now: () -> Long = System::currentTimeMillis,
     private val providerFactory: () -> SmsProvider
 ) {
@@ -71,9 +79,9 @@ class LazarusRetrySystem(
                     if (giveUpIfDone()) break
 
                     Log.d(TAG, "Lazarus: waiting ${currentDelayMs}ms before next pass.")
-                    waitForNextPass(currentDelayMs)
+                    val signalReturned = waitForNextPass(currentDelayMs)
                     // Exponential backoff: 5s, 10s, 20s, 40s ... capped at 5 min
-                    currentDelayMs = min(currentDelayMs * 2, MAX_DELAY_MS)
+                    currentDelayMs = if (signalReturned) INITIAL_DELAY_MS else min(currentDelayMs * 2, MAX_DELAY_MS)
 
                     // The wait ends early for any of these
                     if (!adaptiveController.isKeepTrying()) continue
@@ -106,17 +114,23 @@ class LazarusRetrySystem(
         return !queueManager.hasRetries()
     }
 
-    /** Waits [ms], or less if new messages arrive, nothing is left to retry, or Keep Trying goes off. */
-    private suspend fun waitForNextPass(ms: Long) = coroutineScope {
+    /**
+     * Waits [ms], or less if new messages arrive, nothing is left to retry, Keep Trying goes off or
+     * the signal returns. True if the signal returned.
+     */
+    private suspend fun waitForNextPass(ms: Long): Boolean = coroutineScope {
+        var signalReturned = false
         val sleeper = launch { sleep(ms) }
         val interrupt = launch {
-            combine(queueManager.queueStatusFlow, adaptiveController.keepTryingFlow) { status, keepTrying ->
+            val queueChanged = combine(queueManager.queueStatusFlow, adaptiveController.keepTryingFlow) { status, keepTrying ->
                 status.primarySize > 0 || status.retrySize == 0 || !keepTrying
-            }.first { it }
+            }.filter { it }.map { false }
+            signalReturned = merge(queueChanged, signalReturns.map { true }).first()
             sleeper.cancel()
         }
         sleeper.join()
-        interrupt.cancel()
+        interrupt.cancelAndJoin()
+        signalReturned
     }
 
     /** Tries every message once and returns how many were sent. */

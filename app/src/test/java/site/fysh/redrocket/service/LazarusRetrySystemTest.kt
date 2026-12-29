@@ -1,6 +1,10 @@
 package site.fysh.redrocket.service
 
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -28,8 +32,9 @@ class LazarusRetrySystemTest {
 
     private fun lazarus(
         sleep: suspend (Long) -> Unit = { waits.add(it); clock += it },
+        signalReturns: Flow<Unit> = emptyFlow(),
         send: suspend (MessageTask) -> Boolean
-    ) = LazarusRetrySystem(queue, controller, sleep, { clock }) {
+    ) = LazarusRetrySystem(queue, controller, sleep, signalReturns, { clock }) {
         object : SmsProvider {
             override suspend fun send(task: MessageTask): Boolean {
                 attempts++
@@ -82,6 +87,23 @@ class LazarusRetrySystemTest {
         withTimeout(5_000) { job.join() }
         assertTrue(queue.hasRetries())
         assertEquals(1, queue.getDetailedStatus().primarySize)
+    }
+
+    @Test
+    fun `a returning signal ends the wait and starts the backoff over`() = runBlocking {
+        oneFailedMessage()
+        val signal = MutableSharedFlow<Unit>()
+        val sleep: suspend (Long) -> Unit = {
+            waits.add(it)
+            if (waits.size == 4) {
+                signal.subscriptionCount.first { it > 0 }
+                signal.emit(Unit)
+                awaitCancellation()
+            }
+        }
+        withTimeout(5_000) { lazarus(sleep, signal) { waits.size == 5 }.processRetryQueue() }
+        assertEquals(listOf(5_000L, 10_000L, 20_000L, 40_000L, 5_000L), waits)
+        assertEquals(1, queue.getDetailedStatus().successCount)
     }
 
     @Test

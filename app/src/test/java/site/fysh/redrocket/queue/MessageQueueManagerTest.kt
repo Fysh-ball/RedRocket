@@ -198,4 +198,22 @@ class MessageQueueManagerTest {
         assertFalse(queue.hasRetries())
         assertEquals(1, queue.getDetailedStatus().failedCount)
     }
+
+    /** Stop and Hide must stay on screen while the only message is being sent or retried. */
+    @Test
+    fun `a message in flight still counts as sending or retrying`() = runBlocking {
+        queue.enqueueScenario(people.take(1), "msg", "s1")
+        val first = queue.nextTask()!!
+        assertEquals(1, queue.queueStatusFlow.value.remaining)
+        assertFalse(queue.queueStatusFlow.value.isRetrying)
+
+        queue.handleFailure(first)
+        assertTrue(queue.queueStatusFlow.value.isRetrying)
+        val retry = queue.nextRetryTask()!!
+        assertEquals(0, queue.queueStatusFlow.value.retrySize)
+        assertTrue(queue.queueStatusFlow.value.isRetrying)
+
+        queue.markSuccess(retry)
+        assertFalse(queue.queueStatusFlow.value.isRetrying)
+    }
 }

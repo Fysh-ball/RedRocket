@@ -10,8 +10,13 @@ Tracks known bugs, edge cases, and unresolved issues.
 - Resuming unsent messages, limits:
   - A text that was being sent at the moment of the crash or reboot may arrive twice; Red Rocket cannot know whether it went out.
   - On Android 15+, if Red Rocket is not exempt from battery optimization, Android refuses the sending service after a reboot. Red Rocket still tries to send, but Android may cut it off, so a "messages NOT sent yet" notification asks the user to tap.
+  - After a crash, an app update or Force Stop during an outage, Android may still hold a text handed to it before; the contact can then get it twice. A reboot clears those.
   - After Force Stop, nothing happens until the app is opened.
   - The alert's severity and "Keep Trying = OFF" are not saved: after a restart the battery reminder uses the 30-minute timing and Keep Trying is ON.
+- Stop cannot take back a text Android already accepted. That can still happen without signal when Wi-Fi is connected, when the signal drops just after sending, or after 10 minutes without signal. Such a text goes out when the signal returns, and a restart before that can make it arrive twice.
+- If Android accepts a text and never reports on it, Red Rocket sends it again only after 2 minutes with signal, checked at each retry (up to 5 minutes apart). With Wi-Fi calling and no signal, that second try never comes.
+- Switching "Keep trying" off while a text waits for signal stops that text. The app then says "Nothing was sent".
+- If a send ends without signal (for example with Stop) and another alert comes in the same outage, more than 10 minutes after the first one was held, its text goes to Android at once. A restart before the signal returns can then make it arrive twice.
 - **INTERNET permission (v2.0+)**: Red Rocket now declares `android.permission.INTERNET`. This is the first version to require network access. The version check is a read-only request to `api.github.com` on app start and sends nothing about the user. Since v2.2.0 the optional alert-enrichment feature (off by default) can make a second request, sending approximate coordinates only. No SMS data, contacts, or user content is ever sent over the network. Users installing via APK sideload will see this permission listed under App Info.
 - BootReceiver fires only after first user unlock (FBE): `ACTION_BOOT_COMPLETED` is not delivered until credential-protected storage is accessible. If the device reboots and the user has not unlocked it (e.g. during an event), Red Rocket is not re-initialized until they do. `LOCKED_BOOT_COMPLETED` would fire earlier but cannot access Room DB — requires directBootAware + device-protected storage migration to fix.
 - Gson schema evolution: importing a backup made with an older app version silently fills missing fields with JVM defaults (false/null/0). No migration logic exists; schema additions are backwards-compatible today but are not guaranteed to be.
@@ -23,6 +28,8 @@ Tracks known bugs, edge cases, and unresolved issues.
 
 ## FIXED ISSUES (pending stable confirmation)
 
+- **[HIGH] EmergencyBroadcastReceiver.kt / EmergencyNotificationListener.kt - an alert that failed while being processed was only in the phone's system log** → also in the Dashboard's Logs as "Alert failed"
+- **[MEDIUM] FalseAlarmDetector.kt - the first 140 characters of each checked message went to the phone's system log** → logs only the length
 - **[HIGH] ResponseDashboard.kt - said it was monitoring for alerts while alert access was off** → shows the real state
 - **[HIGH] SwipeToConfirm.kt - in right-to-left languages the send thumb moved against the finger** → always slides left to right
 - **[HIGH] FirstLaunchScreen.kt - after a permission was refused twice, its button did nothing and setup was stuck** → opens the app's settings

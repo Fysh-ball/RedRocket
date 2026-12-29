@@ -55,10 +55,12 @@ data class QueueStatus(
     val successCount: Int,
     val retrySuccessCount: Int,   // messages that succeeded after being in the retry queue
     val totalEnqueued: Int,
-    val inFlightCount: Int
+    val inFlightCount: Int,
+    val retryInFlight: Boolean = false
 ) {
     val remaining = primarySize + retrySize + inFlightCount
     val processed = failedCount + successCount
+    val isRetrying = retrySize > 0 || retryInFlight
 }
 
 /** Outcome of [MessageQueueManager.restoreFromDisk]: messages queued again, and messages too old to send. */
@@ -79,6 +81,7 @@ class MessageQueueManager(private val pendingDao: PendingMessageDao? = null) {
     private var retrySuccessCount = 0
     private var totalEnqueued = 0
     private var inFlightCount = 0
+    private var lastPolledIsRetry = false
 
     /**
      * Bumped every time the queues are cleared. A task polled before a clear can still report back
@@ -118,11 +121,14 @@ class MessageQueueManager(private val pendingDao: PendingMessageDao? = null) {
 
     /** Snapshot current state into the flow - must be called inside mutex. */
     private fun emitStatus() {
-        _queueStatus.value = QueueStatus(
-            primaryQueue.size, retryQueue.size, failedQueue.size,
-            successCount, retrySuccessCount, totalEnqueued, inFlightCount
-        )
+        _queueStatus.value = snapshot()
     }
+
+    private fun snapshot() = QueueStatus(
+        primaryQueue.size, retryQueue.size, failedQueue.size,
+        successCount, retrySuccessCount, totalEnqueued, inFlightCount,
+        retryInFlight = inFlightCount > 0 && lastPolledIsRetry
+    )
 
     // Live per-message status
     private val _currentMessageStatus = MutableStateFlow<MessageStatus?>(null)
@@ -188,6 +194,7 @@ class MessageQueueManager(private val pendingDao: PendingMessageDao? = null) {
         val task = primaryQueue.poll()
         if (task != null) {
             inFlightCount++
+            lastPolledIsRetry = false
             Log.d(TAG, "Polling next task for ${maskPhone(task.recipient.phoneNumber)}. In-flight: $inFlightCount")
             emitStatus()
         }
@@ -199,6 +206,7 @@ class MessageQueueManager(private val pendingDao: PendingMessageDao? = null) {
         val task = retryQueue.poll()
         if (task != null) {
             inFlightCount++
+            lastPolledIsRetry = true
             Log.d(TAG, "Lazarus polling retry task for ${maskPhone(task.recipient.phoneNumber)}. In-flight: $inFlightCount")
             emitStatus()
         }
@@ -424,17 +432,7 @@ class MessageQueueManager(private val pendingDao: PendingMessageDao? = null) {
         primaryQueue.isEmpty() && retryQueue.isEmpty() && inFlightCount == 0
     }
 
-    suspend fun getDetailedStatus(): QueueStatus = mutex.withLock {
-        QueueStatus(
-            primaryQueue.size,
-            retryQueue.size,
-            failedQueue.size,
-            successCount,
-            retrySuccessCount,
-            totalEnqueued,
-            inFlightCount
-        )
-    }
+    suspend fun getDetailedStatus(): QueueStatus = mutex.withLock { snapshot() }
 
     /**
      * Loads messages a dead process left unsent (reboot, crash, app update) into the in-memory queues.
