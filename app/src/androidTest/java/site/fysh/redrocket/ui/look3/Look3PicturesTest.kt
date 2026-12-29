@@ -128,7 +128,7 @@ class Look3PicturesTest {
         picture("access")
         shell("cmd deviceidle whitelist +${app.packageName}")
         tap("Next")
-        see("Now make your plan", "If an alert says these words", "With this message", "Skip")
+        see("Make your plan", "If an alert says these words", "With this message", "Skip")
         picture("ready")
         tap("Make a plan")
     }

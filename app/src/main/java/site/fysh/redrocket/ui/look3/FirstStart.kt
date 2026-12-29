@@ -108,7 +108,7 @@ fun ReadyPage(onMakePlan: () -> Unit, onSkip: () -> Unit) = Look3Page(
     }
 ) {
     Column(Modifier.padding(start = 28.dp, end = 28.dp, top = 72.dp, bottom = 36.dp)) {
-        BigTitle("Now make your plan", 40)
+        BigTitle("Make your plan", 40)
         Text("Four short questions. Your answers are the plan.", Modifier.padding(top = 12.dp, bottom = 32.dp), style = type(20))
         val first = SpanStyle(color = look3.redText, fontWeight = FontWeight.Black)
         STEPS.forEach { (word, rest) ->

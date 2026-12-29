@@ -107,7 +107,7 @@ private fun IfAnswers(draft: PlanDraft, onDraft: (PlanDraft) -> Unit, presets: L
     val kinds = remember(presets) { planKinds(presets) }
     var showsAll by rememberSaveable { mutableStateOf(kinds.drop(FIRST_KINDS).any { it.name == draft.kind }) }
 
-    Lead("Pick a kind. It brings its own words.")
+    Lead("Pick a danger. It brings its own words.")
     ChipFlow(Modifier.padding(start = 20.dp, end = 20.dp, top = 6.dp, bottom = 4.dp).selectableGroup()) {
         (if (showsAll) kinds else kinds.take(FIRST_KINDS)).forEach { kind ->
             PickChip(kind.name, selected = kind.name == draft.kind) { onDraft(draft.choose(kind)) }

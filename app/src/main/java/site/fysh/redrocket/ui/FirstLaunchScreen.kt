@@ -255,7 +255,7 @@ fun ReadyPage(onLaunch: () -> Unit, onStartTutorial: () -> Unit = {}) {
         }
     ) {
         RedRocketLogo()
-        Headline("Now make your plan", "Pick alert words, people and a message.")
+        Headline("Make your plan", "Pick alert words, people and a message.")
     }
 }
 
