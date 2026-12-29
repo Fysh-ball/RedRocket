@@ -134,8 +134,8 @@
             </intent-filter>
         </service>
 
-        <!-- Boot receiver - restores listen window and abuse tracker state after a reboot or app
-             update, and resumes unsent messages.
+        <!-- Boot receiver - restores the listen window after a reboot or app update, and resumes
+             unsent messages.
              exported=true: BOOT_COMPLETED is system-broadcast and protected by signature
              permission, but some hardened ROMs (MIUI/HyperOS) silently drop it for
              exported=false receivers. OEM quickboot actions cover Huawei/HTC fast boot. -->

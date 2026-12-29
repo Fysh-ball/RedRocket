@@ -80,6 +80,7 @@ class MainActivity : ComponentActivity() {
             } else EmergencyAppTheme(darkTheme = darkTheme, trueDark = trueDark) {
                 val stage = when {
                     uiState.isInitializing -> Stage.LOADING
+                    !uiState.hasAgreed -> Stage.AGREE
                     uiState.isFirstLaunch -> Stage.FIRST_LAUNCH
                     else -> Stage.MAIN
                 }
@@ -89,6 +90,7 @@ class MainActivity : ComponentActivity() {
                             // Hold on a blank surface until DataStore emits the first value.
                             // Prevents the main screen flashing before the first-launch screen appears.
                             Stage.LOADING -> Unit
+                            Stage.AGREE -> AgreePage(viewModel::agree)
                             // During setup, nothing fires automatically - all actions are user-initiated.
                             Stage.FIRST_LAUNCH -> FirstLaunchScreen(viewModel)
                             // Permissions are requested up-front by FirstLaunchScreen during setup. If the user
@@ -108,4 +110,4 @@ private const val ACTION_OPEN_SENDING = "site.fysh.redrocket.OPEN_SENDING"
 internal fun openSendingIntent(context: Context) = Intent(context, MainActivity::class.java)
     .setAction(ACTION_OPEN_SENDING).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
 
-private enum class Stage { LOADING, FIRST_LAUNCH, MAIN }
+private enum class Stage { LOADING, AGREE, FIRST_LAUNCH, MAIN }

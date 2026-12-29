@@ -20,7 +20,6 @@ import site.fysh.redrocket.service.SmsResponseReceiver
 import site.fysh.redrocket.utils.AppLogger
 import site.fysh.redrocket.utils.AppSettings
 import site.fysh.redrocket.utils.DebugSimulator
-import site.fysh.redrocket.utils.ForceSendAbuseTracker
 import site.fysh.redrocket.utils.MockSmsSender
 import site.fysh.redrocket.service.EmergencySendingService
 import site.fysh.redrocket.service.EmergencyWidget
@@ -67,7 +66,6 @@ class EmergencyApp : Application() {
     lateinit var debugSimulator: DebugSimulator
     lateinit var database: AppDatabase
     lateinit var settings: AppSettings
-    lateinit var abuseTracker: ForceSendAbuseTracker
 
     @Volatile var isDebugModeEnabled = false
         private set
@@ -81,7 +79,6 @@ class EmergencyApp : Application() {
         
         database = AppDatabase.getDatabase(this)
         settings = AppSettings(this)
-        abuseTracker = ForceSendAbuseTracker(this)
         SmsResponseReceiver.init(this)
         RegionSettings.init(this)
         

@@ -18,14 +18,11 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.delay
 import site.fysh.redrocket.model.Scenario
 import site.fysh.redrocket.util.ReadinessCheck
 import site.fysh.redrocket.util.ReadinessItem
 import site.fysh.redrocket.util.ReadinessLevel
 import java.util.Date
-
-private const val COOLDOWN_MS = 60_000L
 
 /**
  * The first thing on the main screen: is the app watching, and would it send? Opens the readiness check.
@@ -158,25 +155,9 @@ internal fun currentReach(uiState: MainUiState): SendReach {
 
 internal fun count(n: Int, one: String, many: String) = if (n == 1) "1 $one" else "$n $many"
 
-/** Seconds until the next send by hand is allowed. */
-@Composable
-internal fun rememberWaitSeconds(lastSendCompletedAt: Long): Long {
-    var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(lastSendCompletedAt) {
-        nowMs = System.currentTimeMillis()
-        while (lastSendCompletedAt > 0L && nowMs - lastSendCompletedAt < COOLDOWN_MS) {
-            delay(1000L)
-            nowMs = System.currentTimeMillis()
-        }
-    }
-    return if (lastSendCompletedAt > 0L) {
-        ((COOLDOWN_MS - (nowMs - lastSendCompletedAt)) / 1000L).coerceIn(0L, COOLDOWN_MS / 1000L)
-    } else 0L
-}
-
 /**
- * The send slider and whatever stands in for it: the lock after a send, the wait between sends,
- * or the reason there is nothing to send. Says who will be texted before anyone slides it.
+ * The send slider and whatever stands in for it: the lock after a send, or the reason there is
+ * nothing to send. Says who will be texted before anyone slides it.
  */
 @Composable
 internal fun LaunchArea(uiState: MainUiState, onSend: () -> Unit, onUnlock: () -> Unit, modifier: Modifier = Modifier) {
@@ -184,7 +165,6 @@ internal fun LaunchArea(uiState: MainUiState, onSend: () -> Unit, onUnlock: () -
     val scheme = MaterialTheme.colorScheme
     val scenario = uiState.currentScenario
 
-    val waitSeconds = rememberWaitSeconds(uiState.lastSendCompletedAt)
     val reach = remember(uiState.scenarios, scenario) { currentReach(uiState) }
 
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -213,7 +193,6 @@ internal fun LaunchArea(uiState: MainUiState, onSend: () -> Unit, onUnlock: () -
             val nobody = reach.people == 0
             Text(
                 when {
-                    waitSeconds > 0 -> "Just sent"
                     nobody -> "Add people and a message first"
                     reach.scenarios == 1 -> "Texts ${count(reach.people, "person", "people")}"
                     else -> "Texts ${count(reach.people, "person", "people")} in ${reach.scenarios} scenarios"
@@ -224,9 +203,9 @@ internal fun LaunchArea(uiState: MainUiState, onSend: () -> Unit, onUnlock: () -
                 modifier = Modifier.fillMaxWidth()
             )
             SwipeToConfirm(
-                text = if (waitSeconds > 0) "Ready in $waitSeconds s" else "Slide to send now",
+                text = "Slide to send now",
                 onConfirm = onSend,
-                enabled = waitSeconds == 0L && !nobody,
+                enabled = !nobody,
                 modifier = Modifier.fillMaxWidth()
             )
         }

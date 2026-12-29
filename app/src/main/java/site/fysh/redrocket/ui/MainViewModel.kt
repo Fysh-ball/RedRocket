@@ -130,14 +130,15 @@ class MainViewModel(
             // Known before the first page is drawn, so Classic never opens with a flash of the new look
             val classic = settings.classicLook.first()
             _uiState.update { it.copy(classicLook = classic) }
-            settings.isFirstLaunch.collect { first ->
-                _uiState.update { it.copy(isFirstLaunch = first, isInitializing = false) }
-            }
+            settings.isFirstLaunch.combine(settings.agreedTextVersion) { first, agreed -> first to (agreed == DISCLAIMER_VERSION) }
+                .collect { (first, agreed) ->
+                    _uiState.update { it.copy(isFirstLaunch = first, hasAgreed = agreed, isInitializing = false) }
+                }
         }
         viewModelScope.launch {
             settings.debugEnabled.collect { debug ->
                 // Production always sends real SMS (see EmergencyApp.getActiveSmsProvider), so debug mode
-                // must never look active there: it skips the send limits and offers a load test.
+                // must never look active there: it sends no real texts and offers a load test.
                 val active = debug && !site.fysh.redrocket.BuildConfig.IS_PRODUCTION
                 _uiState.update { it.copy(isDebugEnabled = active) }
             }
@@ -513,6 +514,12 @@ class MainViewModel(
         _uiState.update { it.copy(showUndoPopup = false) }
     }
 
+    fun agree() {
+        viewModelScope.launch {
+            settings.setAgreed(DISCLAIMER_VERSION, System.currentTimeMillis())
+        }
+    }
+
     fun completeFirstLaunch() {
         viewModelScope.launch {
             settings.setFirstLaunch(false)
@@ -827,8 +834,7 @@ class MainViewModel(
                 elapsedTimeSeconds = 0,
                 completionStats = null,
                 manualCountdownSeconds = 5,
-                isManualCountdownActive = false,
-                lastSendCompletedAt = System.currentTimeMillis()
+                isManualCountdownActive = false
             )
         }
         viewModelScope.launch {
@@ -847,34 +853,6 @@ class MainViewModel(
         if (validScenarios.isEmpty()) {
             Log.i(TAG, "[LOCKOUT] Manual send blocked - no valid unlocked scenarios available.")
             return
-        }
-        // Cooldown is bypassed in debug mode (messages aren't actually sent)
-        val skipCooldown = _uiState.value.isDebugEnabled
-        if (!skipCooldown) {
-            val cooldownMs = 60_000L
-            val timeSinceLast = System.currentTimeMillis() - _uiState.value.lastSendCompletedAt
-            if (_uiState.value.lastSendCompletedAt > 0 && timeSinceLast < cooldownMs) {
-                return // Cooldown shown in swipe bar - no error message needed
-            }
-
-            // Check abuse tracker - read current level without recording yet.
-            // Recording only happens after captcha is verified (see onManualSendConfirmed)
-            // so stress-tapping the button cannot accrue points without passing captcha.
-            val abuseLevel = app.abuseTracker.currentAbuseLevel()
-            if (abuseLevel == AbuseLevel.HARD_LOCKOUT) {
-                val secsRemaining = app.abuseTracker.lockoutSecondsRemaining()
-                val overrideAvail = app.abuseTracker.overrideAvailable()
-                _uiState.update {
-                    it.copy(
-                        abuseLevel = abuseLevel,
-                        abuseLockoutSecondsRemaining = secsRemaining,
-                        abuseOverrideAvailable = overrideAvail,
-                        showAbuseLockoutDialog = true
-                    )
-                }
-                return
-            }
-            _uiState.update { it.copy(abuseLevel = abuseLevel) }
         }
         // First ever force send: skip captcha entirely - countdown starts immediately
         if (!_uiState.value.forceSendUsed) {
@@ -930,13 +908,11 @@ class MainViewModel(
                 }
                 if (seconds == 0) {
                     sendStartTime = System.currentTimeMillis()
-                    val newAbuseLevel = app.abuseTracker.recordForceSend()
                     _uiState.update { it.copy(
                         isSending = true,
                         isManualCountdownActive = false,
                         totalCount = totalRecipients,
-                        texts = emptyList(),
-                        abuseLevel = newAbuseLevel
+                        texts = emptyList()
                     ) }
                     AppLogger.log(app.database, viewModelScope, "manual_send",
                         "${validScenarios.size} scenario(s) triggered manually - $totalRecipients contact(s)")
@@ -963,17 +939,6 @@ class MainViewModel(
                 }
             }
         )
-    }
-
-    fun onAbuseOverride() {
-        val success = app.abuseTracker.useOverride()
-        if (success) {
-            _uiState.update { it.copy(showAbuseLockoutDialog = false, abuseLockoutSecondsRemaining = 0) }
-        }
-    }
-
-    fun dismissAbuseLockout() {
-        _uiState.update { it.copy(showAbuseLockoutDialog = false) }
     }
 
     fun dismissManualSend() {
@@ -1562,6 +1527,8 @@ data class MainUiState(
     val currentMessageStatus: MessageStatus? = null,
     val statusIndicators: StatusIndicators = StatusIndicators(),
     val isFirstLaunch: Boolean = false,
+    /** False until the person agreed to the Disclaimer as it reads now. Nothing but the agree page shows before. */
+    val hasAgreed: Boolean = false,
     val isInitializing: Boolean = true,
     val isWideSpreadEnabled: Boolean = false,
     val allowTestAlerts: Boolean = false,
@@ -1572,14 +1539,9 @@ data class MainUiState(
     val showManualSendDialog: Boolean = false,
     val showUndoPopup: Boolean = false,
     val isNotificationPermissionGranted: Boolean = false,
-    val lastSendCompletedAt: Long = 0L,
     val theme: AppTheme = AppTheme.SYSTEM,
     val classicLook: Boolean = false,
     val showResponseDashboard: Boolean = false,
-    val abuseLevel: AbuseLevel = AbuseLevel.NONE,
-    val showAbuseLockoutDialog: Boolean = false,
-    val abuseLockoutSecondsRemaining: Long = 0L,
-    val abuseOverrideAvailable: Boolean = false,
     val replyListenHours: Int = 1,
     val presetsOffered: Boolean = false,
     val duplicateContactError: DuplicateContactInfo? = null,

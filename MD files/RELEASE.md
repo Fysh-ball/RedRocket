@@ -60,7 +60,8 @@ All items must pass:
 **Force Send:**
 - [ ] Captcha required every time after the first Force Send
 - [ ] 5-second countdown present
-- [ ] Abuse tracker fires at correct thresholds
+- [ ] Several manual sends in a row all start (unlock the plan between them); none is locked or made to wait
+- [ ] A phone without a stored agreement opens on the agree page, and still texts on an alert before anyone agrees
 
 **Response System:**
 - [ ] 1/2/3 codes tracked correctly
@@ -97,7 +98,6 @@ If you modify any of these systems, re-test ALL related systems:
 | Lazarus system | LazarusRetrySystem.kt | Retries stuck or halted |
 | Response parser | SmsResponseReceiver.kt | Wrong status, missed responses |
 | Rate limiter | RateLimiter.kt | Carrier blocks |
-| Abuse tracker | ForceSendAbuseTracker.kt | Lockout at wrong threshold |
 | AppSettings keys | AppSettings.kt | Settings lost on upgrade |
 | Database schema | AppDatabase.kt | Data loss on migration |
 

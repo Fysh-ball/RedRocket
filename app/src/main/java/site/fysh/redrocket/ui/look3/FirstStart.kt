@@ -26,6 +26,7 @@ import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import site.fysh.redrocket.ui.DISCLAIMER
 import site.fysh.redrocket.ui.INFO
 import site.fysh.redrocket.ui.InfoDialog
 import site.fysh.redrocket.ui.rememberAccess
@@ -41,6 +42,12 @@ private val STEPS = listOf(
     "Then" to "text these people",
     "With" to "this message"
 )
+
+/** The only page until its button is tapped. It catches no Back, so Back leaves the app. */
+@Composable
+fun AgreePage(onAgree: () -> Unit) = Look3Page(foot = { Foot { MainButton("I agree", onAgree) } }) {
+    Text(DISCLAIMER, Modifier.padding(horizontal = 20.dp, vertical = 24.dp))
+}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable

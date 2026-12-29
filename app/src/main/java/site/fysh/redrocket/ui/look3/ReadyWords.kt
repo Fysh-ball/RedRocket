@@ -90,10 +90,9 @@ internal fun finishLines(plan: Scenario): List<Pair<String, String>> {
 }
 
 /** Who a send by hand would text, or why it would text no one. */
-internal fun launchLine(waitSeconds: Long, people: Int, plans: List<Scenario>, canText: Boolean): String {
+internal fun launchLine(people: Int, plans: List<Scenario>, canText: Boolean): String {
     val locked = plans.filter { it.isLocked && isFinished(it) }
     return when {
-        waitSeconds > 0 -> "Just sent"
         people > 0 && !canText -> "Texts can’t go out yet"
         people > 0 -> "Texts ${count(people, "person", "people")} in ${count(plans.count { it.canText() }, "plan", "plans")}"
         locked.size == 1 -> "${locked[0].name} is locked"

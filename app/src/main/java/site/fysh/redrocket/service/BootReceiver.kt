@@ -15,7 +15,6 @@ import site.fysh.redrocket.EmergencyApp
  * job is to start the app process early so EmergencyApp.onCreate() runs (if it has not
  * already), which:
  *   - Restores SmsResponseReceiver's active listen window from SharedPreferences
- *   - Reinitializes ForceSendAbuseTracker state
  *   - Detects installed emergency alert packages
  *   - Resumes messages that were still unsent (EmergencyApp.resumeUnsent)
  *

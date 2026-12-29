@@ -121,6 +121,9 @@ class Look3PicturesTest {
     }
 
     private fun firstStart() {
+        see("IMPORTANT: PLEASE READ", "accept no liability", "I agree")
+        picture("agree")
+        tap("I agree")
         see("Red Rocket", "Texts your people when an emergency alert arrives.", "About", "FAQ", "Disclaimer")
         picture("welcome")
         tap("Next")

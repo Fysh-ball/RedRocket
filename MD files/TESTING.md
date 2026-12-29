@@ -22,7 +22,7 @@ Defines how to test Red Rocket. Every system must be verified before any release
 3. False Alarm Prevention
 4. Messaging Pipeline
 5. Response Tracking
-6. Force Send & Abuse System
+6. Force Send & Agreement
 7. Adaptive Send & Lazarus
 8. UI / UX
 9. Logging & Alert History
@@ -152,7 +152,7 @@ Test each FalseAlarmDetector step:
 
 ---
 
-## 6. FORCE SEND & ABUSE SYSTEM
+## 6. FORCE SEND & AGREEMENT
 
 **Captcha:**
 - Correct captcha → proceed to countdown
@@ -163,16 +163,14 @@ Test each FalseAlarmDetector step:
 - 5 seconds display correctly
 - Cancel during countdown → no messages sent
 
-**Abuse tracker:**
-- Send rapidly (< 20s apart) → points accumulate at 25/send
-- Send slowly (> 5 min apart) → points accumulate at 1/send
-- Verify MEDIUM_WARNING banner at 25+ points
-- Verify HIGH_WARNING banner at 75+ points
-- Verify hard lockout at 100+ points (send button blocked)
-- Wait for passive decay → points reduce, restrictions lift
-- 1st lockout: one-time override button visible, clears lockout when used
-- 2nd lockout: no override available, 3-hour duration
-- 3rd+ lockout: 24-hour duration, very slow decay
+**No time locks:**
+- Send by hand several times in a row, unlocking the plan each time → every send starts; no "Too many sends", no "Ready in N s"
+- A phone updated from a version that had locked it for 24 hours → the next send starts
+
+**Agree page:**
+- New install and updated install, new look and Classic → the app opens on the Disclaimer with "I agree"; Back leaves the app
+- After "I agree" → the page never shows again, also after a restart
+- Alert arrives before anyone agreed → texts go out
 
 ---
 
@@ -297,7 +295,8 @@ Test each FalseAlarmDetector step:
 - [ ] Two SIMs with none chosen for texts: texts still go out with the screen off
 - [ ] Adaptive state transitions work correctly
 - [ ] Captcha required for every force send after the first
-- [ ] Abuse lockout activates at 100 points
+- [ ] No manual send is locked for a time or made to wait
+- [ ] Agree page shows once; alerts text without it
 - [ ] Response priority (3 > 2 > 1) enforced
 - [ ] All buttons identical size and style
 - [ ] All text inputs use ModalBottomSheet

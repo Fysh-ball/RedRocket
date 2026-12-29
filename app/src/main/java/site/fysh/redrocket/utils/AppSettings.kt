@@ -31,6 +31,8 @@ class AppSettings(private val context: Context) {
         val AUTO_BACKUP_URI       = stringPreferencesKey("auto_backup_uri")
         val LAST_SEEN_VERSION     = stringPreferencesKey("last_seen_version")
         val LOCATION_ENRICHMENT_ENABLED = booleanPreferencesKey("location_enrichment_enabled")
+        val AGREED_AT             = longPreferencesKey("agreed_at")
+        val AGREED_TEXT_VERSION   = intPreferencesKey("agreed_text_version")
     }
 
     val isFirstLaunch: Flow<Boolean>   = context.dataStore.data.map { it[IS_FIRST_LAUNCH] ?: true }
@@ -54,6 +56,8 @@ class AppSettings(private val context: Context) {
     val autoBackupUri: Flow<String>      = context.dataStore.data.map { it[AUTO_BACKUP_URI] ?: "" }
     val lastSeenVersion: Flow<String>    = context.dataStore.data.map { it[LAST_SEEN_VERSION] ?: "" }
     val locationEnrichmentEnabled: Flow<Boolean> = context.dataStore.data.map { it[LOCATION_ENRICHMENT_ENABLED] ?: false }
+    /** The version of the Disclaimer the person agreed to, 0 before any agreement. Only the screens read it: no send does. */
+    val agreedTextVersion: Flow<Int>     = context.dataStore.data.map { it[AGREED_TEXT_VERSION] ?: 0 }
 
     suspend fun setFirstLaunch(isFirst: Boolean) {
         context.dataStore.edit { it[IS_FIRST_LAUNCH] = isFirst }
@@ -127,4 +131,10 @@ class AppSettings(private val context: Context) {
         context.dataStore.edit { it[LOCATION_ENRICHMENT_ENABLED] = enabled }
     }
 
+    suspend fun setAgreed(textVersion: Int, at: Long) {
+        context.dataStore.edit {
+            it[AGREED_TEXT_VERSION] = textVersion
+            it[AGREED_AT] = at
+        }
+    }
 }

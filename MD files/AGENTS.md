@@ -89,10 +89,10 @@ Commits and publishing:
 - MockSmsSender must ONLY be used in debug mode - check BuildConfig.IS_PRODUCTION
 
 ### Force Send System
-- ManualSendGuard captcha is required for every manual send except the first Force Send (0 abuse points)
+- ManualSendGuard captcha is required for every manual send except the first Force Send ever
 - The 5-second countdown must always be present
-- ForceSendAbuseTracker must be called on every force send - do not bypass
-- The one-time override only works on the 1st lockout - do not expand this
+- No manual send is locked for a time or made to wait after another (owner, 2026-12-29). Only the 4 hour plan lock stops a send, and "Unlock" opens it
+- The agree page (`AgreePage`) is required before any other page. No send path reads the stored agreement: alerts text whether or not it exists
 
 ### Response Tracking
 - Priority rule: code 3 cannot be downgraded by a later code 2 or 1

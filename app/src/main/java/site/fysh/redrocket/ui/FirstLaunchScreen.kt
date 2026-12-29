@@ -137,6 +137,16 @@ fun WelcomePage(onNext: () -> Unit) {
     openInfo?.let { title -> InfoDialog(title) { openInfo = null } }
 }
 
+/** The only page until its button is tapped. It catches no Back, so Back leaves the app. */
+@Composable
+fun AgreePage(onAgree: () -> Unit) {
+    Box(Modifier.fillMaxSize().safeDrawingPadding()) {
+        OnboardingPage(centered = false, buttons = { MainButton("I agree", onClick = onAgree) }) {
+            Text(DISCLAIMER, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.fillMaxWidth())
+        }
+    }
+}
+
 /** One of the [INFO] texts. */
 @Composable
 internal fun InfoDialog(title: String, onDismiss: () -> Unit) {
@@ -259,6 +269,17 @@ fun ReadyPage(onLaunch: () -> Unit, onStartTutorial: () -> Unit = {}) {
     }
 }
 
+/** Raise it when [DISCLAIMER] changes: everyone is then asked to agree again. */
+internal const val DISCLAIMER_VERSION = 1
+
+internal const val DISCLAIMER = """IMPORTANT: PLEASE READ
+
+Red Rocket is designed for legitimate emergency communications only. You, the user, take sole responsibility for all messages sent through this app. By using Red Rocket you agree to use the app only for lawful purposes and that you'll only send messages to people that have given you explicit consent in receiving emergency notifications from you.
+
+Misuse through harassment, spam messaging, or other violations is strictly prohibited and may violate applicable laws.
+
+The developers of Red Rocket accept no liability for any misuse of this application or for any failed message deliveries during an actual emergency."""
+
 internal val INFO = linkedMapOf(
     "About" to "Red Rocket watches for emergency alerts. When one matches your words, it texts the people you chose.",
     "FAQ" to """Do you take my data?
@@ -269,11 +290,5 @@ Yes, when an alert matches your words and doesn't look like a test or false alar
 
 Does it work when the phone is locked?
 Yes. When the phone is off, nothing is sent.""",
-    "Disclaimer" to """IMPORTANT: PLEASE READ
-
-Red Rocket is designed for legitimate emergency communications only. You, the user, take sole responsibility for all messages sent through this app. By using Red Rocket you agree to use the app only for lawful purposes and that you'll only send messages to people that have given you explicit consent in receiving emergency notifications from you.
-
-Misuse through harassment, spam messaging, or other violations is strictly prohibited and may violate applicable laws.
-
-The developers of Red Rocket accept no liability for any misuse of this application or for any failed message deliveries during an actual emergency."""
+    "Disclaimer" to DISCLAIMER
 )

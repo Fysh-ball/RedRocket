@@ -1,7 +1,6 @@
 package site.fysh.redrocket.ui
 
 import androidx.compose.animation.*
-import site.fysh.redrocket.utils.AbuseLevel
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
@@ -206,13 +205,6 @@ fun MainScreen(viewModel: MainViewModel) {
                         onClick = { showSettings = true }
                     )
                 }
-
-                val abuseWarningText = when (uiState.abuseLevel) {
-                    AbuseLevel.MEDIUM_WARNING -> "Please send only in emergencies."
-                    AbuseLevel.HIGH_WARNING -> "Emergencies only. More sends will be paused."
-                    else -> null
-                }
-                abuseWarningText?.let { Notice(it, MaterialTheme.colorScheme.errorContainer, MaterialTheme.colorScheme.onErrorContainer) }
 
                 // Shown once per session, dismissible
                 uiState.updateAvailable?.let { version ->

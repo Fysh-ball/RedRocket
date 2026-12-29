@@ -24,7 +24,6 @@ import site.fysh.redrocket.ui.currentReach
 import site.fysh.redrocket.ui.localizedTriggerPresets
 import site.fysh.redrocket.ui.openWeb
 import site.fysh.redrocket.ui.startingStopPhrases
-import site.fysh.redrocket.utils.AbuseLevel
 
 /** The new look: which page shows, and what lies over every page. */
 @Composable
@@ -33,6 +32,10 @@ fun Look3App(viewModel: MainViewModel, isSendingAsked: Boolean = false, onSendin
     // The database always holds a plan, so an empty list is one that is still loading
     if (uiState.scenarios.isEmpty()) {
         Box(Modifier.fillMaxSize().background(look3.page))
+        return
+    }
+    if (!uiState.hasAgreed) {
+        AgreePage(viewModel::agree)
         return
     }
     val isFirstStart = uiState.isFirstLaunch
@@ -194,11 +197,6 @@ private fun Notices(uiState: MainUiState, viewModel: MainViewModel, onOpenSettin
     val context = LocalContext.current
     val spoken = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
     if (uiState.isDebugEnabled) ListRow("Debug mode: no real texts are sent", spoken, onClick = onOpenSettings) { Chevron() }
-    when (uiState.abuseLevel) {
-        AbuseLevel.MEDIUM_WARNING -> ListRow("Please send only in emergencies.", spoken)
-        AbuseLevel.HIGH_WARNING -> ListRow("Emergencies only. More sends will be paused.", spoken)
-        else -> Unit
-    }
     uiState.updateAvailable?.let { version ->
         ListRow(
             "Update to version $version", spoken,

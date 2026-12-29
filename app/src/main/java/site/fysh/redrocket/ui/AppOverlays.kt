@@ -179,15 +179,6 @@ internal fun AppDialogs(uiState: MainUiState, viewModel: MainViewModel) {
         )
     }
 
-    if (uiState.showAbuseLockoutDialog) {
-        AbuseLockoutDialog(
-            secondsRemaining = uiState.abuseLockoutSecondsRemaining,
-            overrideAvailable = uiState.abuseOverrideAvailable,
-            onOverride = { viewModel.onAbuseOverride() },
-            onDismiss = { viewModel.dismissAbuseLockout() }
-        )
-    }
-
     if (uiState.showWhatsNew) {
         AlertDialog(
             onDismissRequest = { viewModel.dismissWhatsNew() },

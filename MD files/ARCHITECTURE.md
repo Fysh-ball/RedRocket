@@ -198,37 +198,12 @@ Transitions:
 
 ---
 
-## FORCE SEND ABUSE SYSTEM
+## AGREEMENT
 
-### ForceSendAbuseTracker
-Hidden point system that detects manual send abuse:
+The app opens on `AgreePage` (the Disclaimer and "I agree") until the person has agreed to the current text. `AppSettings` stores the time (`agreed_at`) and the text version (`agreed_text_version`); raising `DISCLAIMER_VERSION` asks everyone again. Only the screens read it. No send path does, so a phone that updated and was not opened still texts on an alert.
 
-Point accrual per force send (based on time since last send):
-- ≤ 20 seconds: +25 points
-- ~1 minute: ~18 points
-- ~3 minutes: ~4 points
-- ≥ 5 minutes: +1 point (min)
-- First ever send: +1 point
-
-Passive decay:
-- Normal: −1 point / 30 seconds
-- At 75+ points: −1 point / 60 seconds
-- At 3rd+ lockout: −1 point / 30 minutes
-
-Tiers:
-- 0 points: NONE
-- 1–24: CAPTCHA_ONLY
-- 25–74: MEDIUM_WARNING (banner: "for emergency use")
-- 75–99: HIGH_WARNING (banner: "not for group messaging")
-- 100+: HARD_LOCKOUT (timed block)
-
-Lockout escalation:
-- 1st: 1 hour, reset to 50 pts
-- 2nd: 3 hours, reset to 75 pts
-- 3rd+: 24 hours, extended slow decay, no reset
-
-One-time override available on 1st lockout only (genuine emergency escape).
-File: `utils/ForceSendAbuseTracker.kt`
+Manual sends have no time lock and no wait after a send. The file `abuse_tracker_state` that versions before 2.5.0 wrote is no longer read.
+Files: `ui/FirstLaunchScreen.kt`, `ui/look3/FirstStart.kt`, `utils/AppSettings.kt`
 
 ---
 
@@ -312,9 +287,9 @@ File: `utils/ForceSendAbuseTracker.kt`
 
 ### MainViewModel
 - Central state manager for all UI state
-- Holds: MainUiState (current scenario, theme, send state, abuse level, etc.)
+- Holds: MainUiState (current scenario, theme, send state, agreement, etc.)
 - Exposes: allResponses, pastAlerts, logs as StateFlows
-- Handles: scenario CRUD, group CRUD, send initiation, abuse tracking, settings sync
+- Handles: scenario CRUD, group CRUD, send initiation, settings sync
 - File: `ui/MainViewModel.kt`
 
 ### MainScreen

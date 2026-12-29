@@ -68,12 +68,11 @@ class HomePeopleTest {
 
     @Test
     fun `the line above the slider`() {
-        fun line(people: Int, vararg plans: Scenario, wait: Long = 0, canText: Boolean = true) = launchLine(wait, people, plans.toList(), canText)
+        fun line(people: Int, vararg plans: Scenario, canText: Boolean = true) = launchLine(people, plans.toList(), canText)
         val locked = tornado.copy(isLocked = true)
         assertEquals("Texts 7 people in 3 plans", line(7, tornado, flood, crew))
         assertEquals("Texts 3 people in 1 plan", line(3, flood, plan("Tornado", Recipient("Typo", "12"))))
         assertEquals("Texts can’t go out yet", line(3, flood, canText = false))
-        assertEquals("Just sent", line(0, locked, wait = 40))
         assertEquals("Tornado is locked", line(0, locked))
         assertEquals("2 plans are locked", line(0, locked, flood.copy(isLocked = true)))
         assertEquals("Add a person first", line(0, plan("Tornado")))

@@ -113,26 +113,8 @@ The user can manually trigger a send via the "Swipe to Force Send" slider.
 **Guards:**
 1. **Captcha**: 6-character alphanumeric OTP must be entered correctly (not asked on the first Force Send)
 2. **Countdown**: 5-second countdown with cancel option
-3. **Abuse tracking**: hidden point system (see below)
 
-#### Force Send Abuse Tracker
-
-Points accrue on each force send based on how fast sends are happening:
-- Rapid sends (≤20s apart): +25 points each
-- Slow sends (≥5 min apart): +1 point each
-
-Passive decay: −1 point every 30 seconds normally; slower at high points or after lockouts.
-
-| Points | Restriction |
-|---|---|
-| 0 | None |
-| 1–24 | Captcha required (the first Force Send, at 0 points, skips it) |
-| 25–74 | Captcha + usage warning banner |
-| 75–99 | Captcha + strong warning banner |
-| 100+ | Hard lockout (timed block) |
-
-Lockout escalation: 1st = 1 hour, 2nd = 3 hours, 3rd+ = 24 hours with extended slow decay.
-One-time emergency override available on the 1st lockout only.
+Nothing else limits a manual send: no time lock and no wait after a send (owner, 2026-12-29). The person agrees to the Disclaimer once, on a required page at first start, and is responsible for what they send.
 
 ---
 
@@ -215,13 +197,11 @@ Top to bottom:
 1. "Alert System" header, with the readiness chip ("Ready", "N to check" or "N to fix") that opens the readiness check
 2. Scenario dropdown (manage/reorder/rename/delete scenarios)
 3. Debug mode banner (non-production, when enabled)
-4. Abuse warning banner (when points ≥ 25)
-5. Notification permission warning (if not granted)
-6. Alert Filters section (Activation Keywords sub-section: keyword chips + preset picker button; Block Phrases sub-section: phrase chips + info button)
-7. Groups section (group selector + recipients + message per group)
-8. Scenario locked banner (when locked, with Reset button)
-9. Cooldown timer (60s between sends)
-10. Swipe to Force Send (or cooldown indicator)
+4. Notification permission warning (if not granted)
+5. Alert Filters section (Activation Keywords sub-section: keyword chips + preset picker button; Block Phrases sub-section: phrase chips + info button)
+6. Groups section (group selector + recipients + message per group)
+7. Scenario locked banner (when locked, with Reset button)
+8. Swipe to Force Send
 
 ### Tab 1 - Dashboard
 

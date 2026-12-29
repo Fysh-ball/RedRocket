@@ -119,7 +119,7 @@ The page reads as one sentence: "When an alert mentions", "Unless it also says",
 
 1. Status line: ready, or what to fix with one button that fixes it. Opens the readiness check.
 2. Scenario picker
-3. Notices (debug mode, lock, abuse warning)
+3. Notices (debug mode, lock)
 4. Alert words, phrases to ignore, region
 5. Group: people and message
 6. Send slider, pinned above the tabs. On short screens or at large text it sits at the end of the page instead.
@@ -163,7 +163,7 @@ Shown during active send or countdown:
 - Trigger: drag ≥ 85% of track width
 - Haptic feedback on confirm
 - Spring animation returns thumb to start position
-- Disabled appearance when scenario locked or in cooldown
+- Disabled appearance when scenario locked
 
 ---
 
