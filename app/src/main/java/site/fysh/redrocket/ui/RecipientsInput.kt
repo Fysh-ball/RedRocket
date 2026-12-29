@@ -55,32 +55,16 @@ fun RecipientsInput(
     onAddRecipients: (List<Recipient>) -> Unit,
     onRemoveRecipient: (Recipient) -> Unit = {}
 ) {
-    var showContactPicker by remember { mutableStateOf(false) }
-    var showAddSheet by remember { mutableStateOf(false) }
-    var showContactsBlocked by remember { mutableStateOf(false) }
+    val adder = rememberPeopleAdder(recipients, onAddRecipients)
     val context = LocalContext.current
     val colors = MaterialTheme.colorScheme
 
-    val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) showContactPicker = true
-        // No rationale after a refusal means Android won't ask again, so the button would do nothing from now on
-        else if (context.findActivity()?.let { ActivityCompat.shouldShowRequestPermissionRationale(it, Manifest.permission.READ_CONTACTS) } == false) {
-            showContactsBlocked = true
-        }
-    }
-
     FieldWithButton(
-        onOpen = { showAddSheet = true },
+        onOpen = adder.typeNumber,
         openLabel = "Type a phone number",
         buttonIcon = Icons.Default.PersonAdd,
         buttonLabel = "Choose from contacts",
-        onButton = {
-            if (ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED) {
-                showContactPicker = true
-            } else {
-                permissionLauncher.launch(Manifest.permission.READ_CONTACTS)
-            }
-        }
+        onButton = adder.fromContacts
     ) {
         if (recipients.isEmpty()) FieldHint("No one yet")
         else Chips {
@@ -102,6 +86,25 @@ fun RecipientsInput(
             }
         }
     }
+}
+
+internal class PeopleAdder(val fromContacts: () -> Unit, val typeNumber: () -> Unit)
+
+/** The two ways to add people, with the permission they need and the pages they open. */
+@Composable
+internal fun rememberPeopleAdder(existing: List<Recipient>, onAdd: (List<Recipient>) -> Unit): PeopleAdder {
+    var showContactPicker by remember { mutableStateOf(false) }
+    var showAddSheet by remember { mutableStateOf(false) }
+    var showContactsBlocked by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+
+    val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) showContactPicker = true
+        // No rationale after a refusal means Android won't ask again, so the button would do nothing from now on
+        else if (context.findActivity()?.let { ActivityCompat.shouldShowRequestPermissionRationale(it, Manifest.permission.READ_CONTACTS) } == false) {
+            showContactsBlocked = true
+        }
+    }
 
     if (showContactsBlocked) {
         AlertDialog(
@@ -114,19 +117,30 @@ fun RecipientsInput(
     }
 
     if (showAddSheet) {
-        NumberSheet(existing = recipients, onAdd = { onAddRecipients(listOf(Recipient("", it))) }, onDismiss = { showAddSheet = false })
+        NumberSheet(existing = existing, onAdd = { onAdd(listOf(Recipient("", it))) }, onDismiss = { showAddSheet = false })
     }
 
     if (showContactPicker) {
         MultiContactPickerDialog(
-            existingRecipients = recipients,
+            existingRecipients = existing,
             onDismiss = { showContactPicker = false },
             onContactsSelected = { selected ->
-                onAddRecipients(selected)
+                onAdd(selected)
                 showContactPicker = false
             }
         )
     }
+
+    return PeopleAdder(
+        fromContacts = {
+            if (ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED) {
+                showContactPicker = true
+            } else {
+                permissionLauncher.launch(Manifest.permission.READ_CONTACTS)
+            }
+        },
+        typeNumber = { showAddSheet = true }
+    )
 }
 
 /** Digits, with a '+' only in front. */

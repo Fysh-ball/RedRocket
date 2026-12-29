@@ -47,7 +47,7 @@ import java.util.concurrent.TimeUnit
 /** Most rows an opened Logs or Alert history section shows. */
 private const val MAX_HISTORY_ROWS = 20
 
-private fun timeAgo(millis: Long, now: Long): String {
+internal fun timeAgo(millis: Long, now: Long): String {
     val diff = now - millis
     return when {
         diff < 60_000 -> "just now"
@@ -58,12 +58,12 @@ private fun timeAgo(millis: Long, now: Long): String {
 }
 
 /** Date and time in the reader's own language and 12- or 24-hour setting. */
-private fun dateTime(context: Context, millis: Long): String {
+internal fun dateTime(context: Context, millis: Long): String {
     val date = Date(millis)
     return "${DateFormat.getMediumDateFormat(context).format(date)}, ${DateFormat.getTimeFormat(context).format(date)}"
 }
 
-private class PendingClear(val title: String, val text: String, val onConfirm: () -> Unit)
+internal class PendingClear(val title: String, val text: String, val onConfirm: () -> Unit)
 
 /** Who has replied, across all scenarios, then the logs and the alerts seen so far. */
 @Composable
@@ -203,11 +203,20 @@ fun ResponseDashboard(
     }
 }
 
+/** "06:12", or "1:06:12" from an hour on. */
+internal fun listeningTime(elapsed: Long): String {
+    val seconds = TimeUnit.MILLISECONDS.toSeconds(elapsed.coerceAtLeast(0))
+    return if (seconds >= 3600) "%d:%02d:%02d".format(seconds / 3600, seconds % 3600 / 60, seconds % 60)
+    else "%02d:%02d".format(seconds / 60, seconds % 60)
+}
+
+/** Opens the phone app with the number filled in; nothing is dialled until they press call there. */
+internal fun Context.openDialer(number: String) {
+    runCatching { startActivity(Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", number, null))) }
+}
+
 @Composable
 private fun ListeningCard(elapsed: Long, onStop: () -> Unit) {
-    val seconds = TimeUnit.MILLISECONDS.toSeconds(elapsed.coerceAtLeast(0))
-    val time = if (seconds >= 3600) "%d:%02d:%02d".format(seconds / 3600, seconds % 3600 / 60, seconds % 60)
-               else "%02d:%02d".format(seconds / 60, seconds % 60)
     Surface(
         modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp),
         shape = MaterialTheme.shapes.large,
@@ -217,7 +226,7 @@ private fun ListeningCard(elapsed: Long, onStop: () -> Unit) {
         Row(Modifier.padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("Listening for replies", style = MaterialTheme.typography.titleMedium)
-                Text(time, style = MaterialTheme.typography.bodyMedium)
+                Text(listeningTime(elapsed), style = MaterialTheme.typography.bodyMedium)
             }
             TextButton(
                 onClick = onStop,
@@ -360,13 +369,8 @@ private fun PersonRow(recipient: Recipient, response: ResponseRecord?, now: Long
             Surface(shape = MaterialTheme.shapes.small, color = container, contentColor = color) {
                 Text(status, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
             }
-            // Opens the phone app with the number filled in; nothing is dialled until they press call there
             IconButton(
-                onClick = {
-                    runCatching {
-                        context.startActivity(Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", recipient.phoneNumber, null)))
-                    }
-                },
+                onClick = { context.openDialer(recipient.phoneNumber) },
                 modifier = Modifier.size(48.dp)
             ) {
                 Icon(
@@ -431,7 +435,7 @@ private fun <T> HistoryList(entries: List<T>, emptyText: String, row: @Composabl
 }
 
 @Composable
-private fun LogRow(entry: LogEntry) {
+internal fun LogRow(entry: LogEntry) {
     val context = LocalContext.current
     Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.surface) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {

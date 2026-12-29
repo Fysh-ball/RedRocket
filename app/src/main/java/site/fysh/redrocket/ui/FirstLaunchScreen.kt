@@ -134,24 +134,56 @@ fun WelcomePage(onNext: () -> Unit) {
         RedRocketLogo()
         Headline("Red Rocket", "Texts your people when an emergency alert arrives.")
     }
-    openInfo?.let { title ->
-        AlertDialog(
-            onDismissRequest = { openInfo = null },
-            title = { Text(title) },
-            text = {
-                Text(
-                    INFO.getValue(title),
-                    style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.verticalScroll(rememberScrollState())
-                )
-            },
-            confirmButton = { TextButton(onClick = { openInfo = null }) { Text("Close") } }
-        )
-    }
+    openInfo?.let { title -> InfoDialog(title) { openInfo = null } }
+}
+
+/** One of the [INFO] texts. */
+@Composable
+internal fun InfoDialog(title: String, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            Text(
+                INFO.getValue(title),
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.verticalScroll(rememberScrollState())
+            )
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } }
+    )
 }
 
 @Composable
 fun PermissionsPage(onComplete: () -> Unit) {
+    val access = rememberAccess()
+    val canProceed = access.canProceed
+    OnboardingPage(
+        centered = false,
+        buttons = {
+            if (!canProceed) {
+                Text(
+                    "Allow the first two to continue",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            MainButton("Next", enabled = canProceed, onClick = onComplete)
+        }
+    ) {
+        Headline("Allow access", "So texts can go out without you.")
+        Spacer(Modifier.height(4.dp))
+        access.items.forEach { PermissionCard(it.title, it.reason, it.isGranted, it.onAllow) }
+    }
+}
+
+internal class AccessItem(val title: String, val reason: String, val isGranted: Boolean, val onAllow: () -> Unit)
+
+internal class Access(val items: List<AccessItem>, val canProceed: Boolean)
+
+/** Every permission the app asks for on the first start, and how to ask for it. */
+@Composable
+internal fun rememberAccess(): Access {
     val context = LocalContext.current
     var refresh by remember { mutableIntStateOf(0) }
     // Read again whenever a prompt or a settings page closes, so nothing has to poll
@@ -181,38 +213,18 @@ fun PermissionsPage(onComplete: () -> Unit) {
         if (blocked) context.openAppInfo()
     }
 
-    val canProceed = sms && alerts
-    OnboardingPage(
-        centered = false,
-        buttons = {
-            if (!canProceed) {
-                Text(
-                    "Allow the first two to continue",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            MainButton("Next", enabled = canProceed, onClick = onComplete)
-        }
-    ) {
-        Headline("Allow access", "So texts can go out without you.")
-        Spacer(Modifier.height(4.dp))
-        PermissionCard("Read alerts", "Needed", alerts) { context.openFix(ReadinessFix.ALERT_ACCESS) }
-        PermissionCard("Send and receive texts", "Needed", sms) {
-            launcher.launch(arrayOf(Manifest.permission.SEND_SMS, Manifest.permission.RECEIVE_SMS))
-        }
-        PermissionCard("Run in the background", "Helps texts go out while the phone sleeps", battery) {
-            context.openFix(ReadinessFix.BATTERY)
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            PermissionCard("Show notifications", "See what was sent", notifications) {
-                launcher.launch(arrayOf(Manifest.permission.POST_NOTIFICATIONS))
-            }
-        }
-        PermissionCard("Contacts", "Pick people from your list", contacts) {
-            launcher.launch(arrayOf(Manifest.permission.READ_CONTACTS))
-        }
-    }
+    fun ask(vararg permissions: String) = launcher.launch(arrayOf(*permissions))
+    return Access(
+        listOfNotNull(
+            AccessItem("Read alerts", "Needed", alerts) { context.openFix(ReadinessFix.ALERT_ACCESS) },
+            AccessItem("Send and receive texts", "Needed", sms) { ask(Manifest.permission.SEND_SMS, Manifest.permission.RECEIVE_SMS) },
+            AccessItem("Run in the background", "Helps texts go out while the phone sleeps", battery) { context.openFix(ReadinessFix.BATTERY) },
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) null
+            else AccessItem("Show notifications", "See what was sent", notifications) { ask(Manifest.permission.POST_NOTIFICATIONS) },
+            AccessItem("Contacts", "Pick people from your list", contacts) { ask(Manifest.permission.READ_CONTACTS) }
+        ),
+        canProceed = sms && alerts
+    )
 }
 
 @Composable
@@ -247,7 +259,7 @@ fun ReadyPage(onLaunch: () -> Unit, onStartTutorial: () -> Unit = {}) {
     }
 }
 
-private val INFO = linkedMapOf(
+internal val INFO = linkedMapOf(
     "About" to "Red Rocket watches for emergency alerts. When one matches your words, it texts the people you chose.",
     "FAQ" to """Do you take my data?
 No. Your plans and contacts stay on your phone.

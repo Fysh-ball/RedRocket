@@ -45,6 +45,11 @@ data class MessageStatus(
     val statusText: String  // "Sending…", "Sent ✓", "Failed ✗", "Retrying…"
 )
 
+enum class TextState { WAITING, SENDING, SENT, RETRYING, FAILED, STOPPED }
+
+/** One text of the current send, kept until the queue is cleared. The queue itself never uses [TextState.STOPPED]. */
+data class QueuedText(val recipient: Recipient, val scenarioId: String, val state: TextState)
+
 /**
  * Detailed status of the message queues.
  */
@@ -56,7 +61,8 @@ data class QueueStatus(
     val retrySuccessCount: Int,   // messages that succeeded after being in the retry queue
     val totalEnqueued: Int,
     val inFlightCount: Int,
-    val retryInFlight: Boolean = false
+    val retryInFlight: Boolean = false,
+    val texts: List<QueuedText> = emptyList()
 ) {
     val remaining = primarySize + retrySize + inFlightCount
     val processed = failedCount + successCount
@@ -77,6 +83,7 @@ class MessageQueueManager(private val pendingDao: PendingMessageDao? = null) {
     private val primaryQueue: Queue<MessageTask> = LinkedList()
     private val retryQueue: Queue<MessageTask> = LinkedList()
     private val failedQueue: MutableList<MessageTask> = mutableListOf()
+    private val texts = LinkedHashMap<Long, QueuedText>()
     private var successCount = 0
     private var retrySuccessCount = 0
     private var totalEnqueued = 0
@@ -127,8 +134,12 @@ class MessageQueueManager(private val pendingDao: PendingMessageDao? = null) {
     private fun snapshot() = QueueStatus(
         primaryQueue.size, retryQueue.size, failedQueue.size,
         successCount, retrySuccessCount, totalEnqueued, inFlightCount,
-        retryInFlight = inFlightCount > 0 && lastPolledIsRetry
+        retryInFlight = inFlightCount > 0 && lastPolledIsRetry, texts = texts.values.toList()
     )
+
+    private fun note(task: MessageTask, state: TextState) {
+        texts[task.uid] = QueuedText(task.recipient, task.scenarioId, state)
+    }
 
     // Live per-message status
     private val _currentMessageStatus = MutableStateFlow<MessageStatus?>(null)
@@ -177,7 +188,9 @@ class MessageQueueManager(private val pendingDao: PendingMessageDao? = null) {
                 if (primaryQueue.isEmpty() && retryQueue.isEmpty() && inFlightCount == 0) isLifeThreatening = false
                 Log.i(TAG, "Enqueuing $scenarioId: adding ${validRecipients.size} recipients to primary queue.")
                 validRecipients.forEachIndexed { index, recipient ->
-                    primaryQueue.add(MessageTask(recipient, message, scenarioId, persistenceId = dbIds[index], generation = generation))
+                    val task = MessageTask(recipient, message, scenarioId, persistenceId = dbIds[index], generation = generation)
+                    primaryQueue.add(task)
+                    note(task, TextState.WAITING)
                 }
                 totalEnqueued += validRecipients.size
                 emitStatus()
@@ -195,6 +208,7 @@ class MessageQueueManager(private val pendingDao: PendingMessageDao? = null) {
         if (task != null) {
             inFlightCount++
             lastPolledIsRetry = false
+            note(task, TextState.SENDING)
             Log.d(TAG, "Polling next task for ${maskPhone(task.recipient.phoneNumber)}. In-flight: $inFlightCount")
             emitStatus()
         }
@@ -225,9 +239,11 @@ class MessageQueueManager(private val pendingDao: PendingMessageDao? = null) {
             if (updated.retryCount <= 5) {
                 Log.w(TAG, "Task for ${maskPhone(task.recipient.phoneNumber)} failed (attempt ${updated.retryCount}). Moving to retry queue.")
                 retryQueue.add(updated)
+                note(updated, TextState.RETRYING)
             } else {
                 Log.e(TAG, "Task for ${maskPhone(task.recipient.phoneNumber)} failed definitively after 5 retries.")
                 failedQueue.add(updated)
+                note(updated, TextState.FAILED)
             }
             emitStatus()
         }
@@ -255,6 +271,7 @@ class MessageQueueManager(private val pendingDao: PendingMessageDao? = null) {
             if (task.generation != generation) return  // queue was cleared while this was in flight
             inFlightCount = (inFlightCount - 1).coerceAtLeast(0)
             retryQueue.add(task.copy(lastAttemptAt = System.currentTimeMillis()))
+            note(task, TextState.RETRYING)
             Log.d(TAG, "Lazarus re-queued ${maskPhone(task.recipient.phoneNumber)}. Retry queue size: ${retryQueue.size}")
             emitStatus()
         }
@@ -270,6 +287,7 @@ class MessageQueueManager(private val pendingDao: PendingMessageDao? = null) {
             val waiting = retryQueue.removeAll { it.uid == task.uid } || failedQueue.removeAll { it.uid == task.uid }
             if (waiting) {
                 successCount++
+                note(task, TextState.SENT)
                 Log.i(TAG, "Late confirmation for ${maskPhone(task.recipient.phoneNumber)} - not retrying.")
                 emitStatus()
             } else {
@@ -301,6 +319,7 @@ class MessageQueueManager(private val pendingDao: PendingMessageDao? = null) {
             if (task != null && task.generation != generation) return  // queue was cleared while in flight
             inFlightCount = (inFlightCount - 1).coerceAtLeast(0)
             successCount++
+            if (task != null) note(task, TextState.SENT)
             Log.i(TAG, "Task marked as success. Total success: $successCount, In-flight: $inFlightCount")
             emitStatus()
         }
@@ -323,6 +342,7 @@ class MessageQueueManager(private val pendingDao: PendingMessageDao? = null) {
             primaryQueue.clear()
             retryQueue.clear()
             failedQueue.clear()
+            texts.clear()
             successCount = 0
             retrySuccessCount = 0
             totalEnqueued = 0
@@ -344,6 +364,7 @@ class MessageQueueManager(private val pendingDao: PendingMessageDao? = null) {
             retrySuccessCount = 0
             failedQueue.clear()
             totalEnqueued = primaryQueue.size + retryQueue.size + inFlightCount
+            texts.values.removeAll { it.state == TextState.SENT || it.state == TextState.FAILED }
             emitStatus()
         }
     }
@@ -357,6 +378,7 @@ class MessageQueueManager(private val pendingDao: PendingMessageDao? = null) {
             primaryQueue.clear()
             retryQueue.clear()
             failedQueue.clear()
+            texts.clear()
             inFlightCount = 0
             successCount = 0
             retrySuccessCount = 0
@@ -382,6 +404,7 @@ class MessageQueueManager(private val pendingDao: PendingMessageDao? = null) {
             if (isIdle) {
                 confirmedLate.clear()
                 failedQueue.clear()
+                texts.clear()
                 successCount = 0
                 retrySuccessCount = 0
                 totalEnqueued = 0
@@ -411,6 +434,7 @@ class MessageQueueManager(private val pendingDao: PendingMessageDao? = null) {
             if (old.isEmpty()) return
             retryQueue.removeAll(old)
             failedQueue.addAll(old)
+            old.forEach { note(it, TextState.FAILED) }
             Log.w(TAG, "Moved ${old.size} retry item(s) to failed queue.")
             emitStatus()
             old
@@ -455,17 +479,17 @@ class MessageQueueManager(private val pendingDao: PendingMessageDao? = null) {
                     mutex.withLock {
                         fresh.forEach { pm ->
                             val queue = if (pm.status == "RETRY") retryQueue else primaryQueue
-                            queue.add(
-                                MessageTask(
-                                    recipient = Recipient(pm.recipientName, pm.recipientPhone),
-                                    message = pm.message,
-                                    scenarioId = pm.scenarioId,
-                                    retryCount = pm.retryCount,
-                                    addedAt = pm.createdAt,
-                                    persistenceId = pm.id,
-                                    generation = generation
-                                )
+                            val task = MessageTask(
+                                recipient = Recipient(pm.recipientName, pm.recipientPhone),
+                                message = pm.message,
+                                scenarioId = pm.scenarioId,
+                                retryCount = pm.retryCount,
+                                addedAt = pm.createdAt,
+                                persistenceId = pm.id,
+                                generation = generation
                             )
+                            queue.add(task)
+                            note(task, if (pm.status == "RETRY") TextState.RETRYING else TextState.WAITING)
                         }
                         totalEnqueued += fresh.size
                         emitStatus()

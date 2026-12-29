@@ -17,21 +17,21 @@ class AlertBadgeTest {
     // ---------- AMBER ----------
 
     @Test
-    fun `English amber phrasings badge as AMBER`() {
-        assertEquals("AMBER Alert", label("alert", "AMBER ALERT: Ottawa, silver sedan"))
-        assertEquals("AMBER Alert", label("alert", "Child abduction (Amber alert)"))
+    fun `English amber phrasings badge as missing child`() {
+        assertEquals("Missing child", label("alert", "AMBER ALERT: Ottawa, silver sedan"))
+        assertEquals("Missing child", label("alert", "Child abduction (Amber alert)"))
     }
 
     @Test
-    fun `French amber phrasings badge as AMBER`() {
-        assertEquals("AMBER Alert", label("alert", "Enlèvement enfant (alerte Amber)"))
-        assertEquals("AMBER Alert", label("alert", "Alerte Enlèvement"))
+    fun `French amber phrasings badge as missing child`() {
+        assertEquals("Missing child", label("alert", "Enlèvement enfant (alerte Amber)"))
+        assertEquals("Missing child", label("alert", "Alerte Enlèvement"))
     }
 
     @Test
-    fun `accents do not decide the AMBER badge`() {
-        assertEquals("AMBER Alert", label("alert", "ALERTE ENLÈVEMENT"))
-        assertEquals("AMBER Alert", label("alert", "alerte enlevement"))
+    fun `accents do not decide the missing-child badge`() {
+        assertEquals("Missing child", label("alert", "ALERTE ENLÈVEMENT"))
+        assertEquals("Missing child", label("alert", "alerte enlevement"))
     }
 
     // ---------- Test broadcasts ----------
@@ -65,7 +65,7 @@ class AlertBadgeTest {
     @Test
     fun `real alerts are not badged as tests`() {
         val real = label("alert", "Emergency alert. Flash flooding in your area. Move to higher ground.")
-        assertEquals("Alert", real.takeIf { it != "Test Alert" && it != "AMBER Alert" } ?: real)
+        assertEquals("Alert", real.takeIf { it != "Test Alert" && it != "Missing child" } ?: real)
         assert(real != "Test Alert") { "a real flood alert must not badge as Test, got $real" }
     }
 
@@ -73,7 +73,7 @@ class AlertBadgeTest {
     fun `a real French alert is not badged as a test`() {
         val real = label("alert", "Alerte d'urgence. Inondation soudaine dans votre secteur.")
         assert(real != "Test Alert") { "a real French flood alert must not badge as Test, got $real" }
-        assert(real != "AMBER Alert") { "not an abduction, got $real" }
+        assert(real != "Missing child") { "not an abduction, got $real" }
     }
 
     @Test

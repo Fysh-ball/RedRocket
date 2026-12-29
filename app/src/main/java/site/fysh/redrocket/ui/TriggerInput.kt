@@ -10,6 +10,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -84,7 +86,7 @@ fun TriggerInput(
 
         if (keywords.any { FalseAlarmDetector.isAmberAlert(it) }) {
             Text(
-                "AMBER alerts are always ignored.",
+                "Missing-child alerts never send a text.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = colors.error
             )
@@ -102,13 +104,15 @@ fun TriggerInput(
             buttonLabel = "Pick from common phrases",
             onButton = { showBlockPhrasePresetPicker = true }
         ) {
-            if (blockPhrases.isEmpty()) FieldHint("Optional. AMBER alerts are already ignored.")
+            if (blockPhrases.isEmpty()) FieldHint("For example: this is a drill")
             else Chips {
                 blockPhrases.forEach { bp ->
                     RemovableChip(bp.phrase, colors.surfaceVariant, colors.onSurfaceVariant, onRemove = { onDeleteBlockPhrase(bp) })
                 }
             }
         }
+
+        AlwaysIgnored()
 
         RegionRow(regionPresetFor(effectiveRegion), isAutomatic = userRegion.isEmpty()) { showRegionPicker = true }
     }
@@ -155,28 +159,54 @@ fun TriggerInput(
     }
 
     if (showPresetPicker) {
-        val presets = remember(effectiveRegion) { localizedTriggerPresets(effectiveRegion) }
-        ListSheet("Common emergencies", onDismiss = {
-            showPresetPicker = false
-            scope.launch {
-                delay(600)
-                onSheetDismissed()
+        TriggerPresetSheet(
+            region = effectiveRegion,
+            words = keywords,
+            onWordsChange = { onKeywordsChange(it.joinToString(",")) },
+            onDismiss = {
+                showPresetPicker = false
+                scope.launch {
+                    delay(600)
+                    onSheetDismissed()
+                }
             }
-        }) {
-            items(presets, key = { it.name }) { preset ->
-                val added = preset.keywords.all { it in keywords }
-                ToggleRow(
-                    title = preset.name,
-                    detail = preset.keywords.joinToString(", "),
-                    leading = preset.icon,
-                    checked = added,
-                    onToggle = {
-                        val next = if (added) keywords.filter { it !in preset.keywords } else (keywords + preset.keywords).distinct()
-                        onKeywordsChange(next.joinToString(","))
-                    }
-                )
-            }
+        )
+    }
+}
+
+/** The kinds of emergency of a region. Tapping one adds or removes its words. */
+@Composable
+internal fun TriggerPresetSheet(region: String, words: List<String>, onWordsChange: (List<String>) -> Unit, onDismiss: () -> Unit) {
+    val presets = remember(region) { localizedTriggerPresets(region) }
+    ListSheet("Common emergencies", onDismiss) {
+        items(presets, key = { it.name }) { preset ->
+            val added = preset.keywords.all { it in words }
+            ToggleRow(
+                title = preset.name,
+                detail = preset.keywords.joinToString(", "),
+                leading = preset.icon,
+                checked = added,
+                onToggle = {
+                    onWordsChange(if (added) words.filter { it !in preset.keywords } else (words + preset.keywords).distinct())
+                }
+            )
         }
+    }
+}
+
+@Composable
+private fun AlwaysIgnored() {
+    var open by remember { mutableStateOf(false) }
+    TextButton(onClick = { open = !open }, contentPadding = PaddingValues(0.dp), modifier = Modifier.heightIn(min = 48.dp)) {
+        Text("What is always ignored?")
+        Icon(if (open) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown, contentDescription = null)
+    }
+    if (open) {
+        Text(
+            "Missing-child alerts, always. Test alerts too, unless you allow them in Settings.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }
 
@@ -220,7 +250,7 @@ private fun RegionRow(region: RegionPreset, isAutomatic: Boolean, onClick: () ->
  * Swiping the sheet away adds what was typed; Cancel drops it.
  */
 @Composable
-private fun WordSheet(title: String, placeholder: String, onAdd: (List<String>) -> Unit, onDismiss: () -> Unit) {
+internal fun WordSheet(title: String, placeholder: String, onAdd: (List<String>) -> Unit, onDismiss: () -> Unit) {
     var text by remember { mutableStateOf("") }
     var justAdded by remember { mutableStateOf(emptyList<String>()) }
     val focusRequester = remember { FocusRequester() }
@@ -348,7 +378,7 @@ internal fun ToggleRow(
 /** The region decides which preset words are offered and how local phone numbers are read. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun RegionSheet(userRegion: String, detectedRegion: String, onSelect: (String) -> Unit, onDismiss: () -> Unit) {
+internal fun RegionSheet(userRegion: String, detectedRegion: String, onSelect: (String) -> Unit, onDismiss: () -> Unit) {
     var query by remember { mutableStateOf("") }
     val matches = remember(query) {
         REGION_PRESETS.filter {

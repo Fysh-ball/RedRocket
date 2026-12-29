@@ -21,7 +21,7 @@ import androidx.compose.ui.unit.dp
 import site.fysh.redrocket.util.smsStats
 
 /** 31 parts of 153 characters minus headroom: the most this app puts in one text. */
-private const val MAX_MESSAGE_LENGTH = 4683
+internal const val MAX_MESSAGE_LENGTH = 4683
 
 @Composable
 fun MessageInput(
@@ -29,6 +29,31 @@ fun MessageInput(
     onMessageChange: (String) -> Unit
 ) {
     var showSheet by remember { mutableStateOf(false) }
+    val loadFile = rememberMessageFile(onMessageChange)
+
+    FieldWithButton(
+        onOpen = { showSheet = true },
+        openLabel = "Edit message",
+        buttonIcon = Icons.Default.UploadFile,
+        buttonLabel = "Load message from a text file",
+        onButton = loadFile
+    ) {
+        if (message.isBlank()) FieldHint("No message yet")
+        else Text(
+            message,
+            style = MaterialTheme.typography.bodyLarge,
+            modifier = Modifier.padding(end = 12.dp, top = 14.dp, bottom = 14.dp)
+        )
+    }
+
+    if (showSheet) {
+        MessageEditSheet(initialMessage = message, onSave = onMessageChange, onDismiss = { showSheet = false })
+    }
+}
+
+/** Opens the file picker; the text of the chosen file goes to [onLoaded]. */
+@Composable
+internal fun rememberMessageFile(onLoaded: (String) -> Unit): () -> Unit {
     val context = LocalContext.current
 
     // File picker - loads text file directly into message field, no dialog needed.
@@ -54,41 +79,24 @@ fun MessageInput(
                     .replace(Regex("\\n{3,}"), "\n\n")
                     .trim()
                     .take(MAX_MESSAGE_LENGTH)
-                onMessageChange(smsSafe)
+                onLoaded(smsSafe)
             } catch (e: Exception) {
                 Toast.makeText(context, "Couldn't read that file", Toast.LENGTH_SHORT).show()
             }
         }
     }
 
-    FieldWithButton(
-        onOpen = { showSheet = true },
-        openLabel = "Edit message",
-        buttonIcon = Icons.Default.UploadFile,
-        buttonLabel = "Load message from a text file",
-        onButton = {
-            // Phones without a file app have nothing to answer this
-            try { filePicker.launch("text/plain") } catch (e: ActivityNotFoundException) {
-                Toast.makeText(context, "No app here can open files", Toast.LENGTH_SHORT).show()
-            }
+    return {
+        // Phones without a file app have nothing to answer this
+        try { filePicker.launch("text/plain") } catch (e: ActivityNotFoundException) {
+            Toast.makeText(context, "No app here can open files", Toast.LENGTH_SHORT).show()
         }
-    ) {
-        if (message.isBlank()) FieldHint("No message yet")
-        else Text(
-            message,
-            style = MaterialTheme.typography.bodyLarge,
-            modifier = Modifier.padding(end = 12.dp, top = 14.dp, bottom = 14.dp)
-        )
-    }
-
-    if (showSheet) {
-        MessageEditSheet(initialMessage = message, onSave = onMessageChange, onDismiss = { showSheet = false })
     }
 }
 
 /** Swiping the sheet away keeps what was typed; Cancel puts the old message back. */
 @Composable
-private fun MessageEditSheet(initialMessage: String, onSave: (String) -> Unit, onDismiss: () -> Unit) {
+internal fun MessageEditSheet(initialMessage: String, onSave: (String) -> Unit, onDismiss: () -> Unit) {
     var value by remember { mutableStateOf(TextFieldValue(initialMessage, TextRange(initialMessage.length))) }
     val focusRequester = remember { FocusRequester() }
     val save = { if (value.text != initialMessage) onSave(value.text) }

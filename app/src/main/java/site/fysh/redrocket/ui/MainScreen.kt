@@ -1,9 +1,5 @@
 package site.fysh.redrocket.ui
 
-import android.widget.Toast
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.animation.*
 import site.fysh.redrocket.utils.AbuseLevel
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -15,15 +11,11 @@ import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Undo
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.geometry.Rect as ComposeRect
 import androidx.compose.ui.layout.boundsInRoot
@@ -31,11 +23,9 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.mutableLongStateOf
 import kotlinx.coroutines.delay
-import site.fysh.redrocket.BuildConfig
 import site.fysh.redrocket.util.ReadinessFix
 
 @OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
@@ -48,12 +38,7 @@ fun MainScreen(viewModel: MainViewModel) {
     val blockPhrases by viewModel.blockPhrases.collectAsState()
     val userRegion by viewModel.userRegion.collectAsState()
     val detectedRegion by viewModel.detectedRegion.collectAsState()
-    val haptic = LocalHapticFeedback.current
-    LaunchedEffect(Unit) {
-        viewModel.countdownTickFlow.collect {
-            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-        }
-    }
+    AppEffects(viewModel, uiState)
     var showSettings by remember { mutableStateOf(false) }
     var showReadiness by remember { mutableStateOf(false) }
     var scenarioToDelete by remember { mutableStateOf<List<String>?>(null) }
@@ -67,13 +52,6 @@ fun MainScreen(viewModel: MainViewModel) {
     // Hoisted so the tutorial step-4 LaunchedEffect can programmatically scroll to the message field.
     // verticalScroll(enabled=false) blocks gestures; the tutorial still brings each step into view.
     val scrollState = rememberScrollState()
-
-    // One-shot user messages (export/import results, test send feedback) surfaced from the ViewModel.
-    LaunchedEffect(uiState.userMessage) {
-        val msg = uiState.userMessage ?: return@LaunchedEffect
-        Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
-        viewModel.clearUserMessage()
-    }
 
     // Tutorial position tracking - store Rect directly (computed at layout time via boundsInRoot()
     // inside the onGloballyPositioned callback) so we never read a stale LayoutCoordinates
@@ -236,17 +214,6 @@ fun MainScreen(viewModel: MainViewModel) {
                 }
                 abuseWarningText?.let { Notice(it, MaterialTheme.colorScheme.errorContainer, MaterialTheme.colorScheme.onErrorContainer) }
 
-                // Re-check notification permission on resume so returning from the system
-                // Notification Access settings page reflects instantly.
-                val notifLifecycleOwner = LocalLifecycleOwner.current
-                DisposableEffect(notifLifecycleOwner) {
-                    val observer = LifecycleEventObserver { _, event ->
-                        if (event == Lifecycle.Event.ON_RESUME) viewModel.refreshNotificationPermission()
-                    }
-                    notifLifecycleOwner.lifecycle.addObserver(observer)
-                    onDispose { notifLifecycleOwner.lifecycle.removeObserver(observer) }
-                }
-
                 // Shown once per session, dismissible
                 uiState.updateAvailable?.let { version ->
                     Notice(
@@ -316,43 +283,7 @@ fun MainScreen(viewModel: MainViewModel) {
             } // end Alert System Column
             } // end selectedTab == 0 else
 
-            // Undo Popup
-            AnimatedVisibility(
-                visible = uiState.showUndoPopup,
-                enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
-                exit = slideOutVertically(targetOffsetY = { it }) + fadeOut(),
-                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp)
-            ) {
-                Surface(
-                    color = MaterialTheme.colorScheme.inverseSurface,
-                    contentColor = MaterialTheme.colorScheme.inverseOnSurface,
-                    shape = MaterialTheme.shapes.medium,
-                    shadowElevation = 6.dp,
-                    modifier = Modifier.padding(horizontal = 16.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(start = 4.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        TextButton(
-                            onClick = { viewModel.onUndo() },
-                            modifier = Modifier.heightIn(min = 48.dp),
-                            contentPadding = PaddingValues(horizontal = 16.dp),
-                            colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.inversePrimary)
-                        ) {
-                            Icon(Icons.AutoMirrored.Filled.Undo, contentDescription = null, modifier = Modifier.size(20.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("Undo")
-                        }
-                        IconButton(
-                            onClick = { viewModel.onUndoPopupDismissed() },
-                            modifier = Modifier.size(48.dp)
-                        ) {
-                            Icon(Icons.Default.Close, contentDescription = "Dismiss", modifier = Modifier.size(20.dp))
-                        }
-                    }
-                }
-            }
+            UndoPopup(uiState, viewModel, Modifier.align(Alignment.BottomCenter))
 
             if (showStatusPopup && retryPopupHidden) {
                 Button(
@@ -368,29 +299,7 @@ fun MainScreen(viewModel: MainViewModel) {
                 }
             } else if (showStatusPopup) {
                 Box(modifier = Modifier.align(Alignment.BottomCenter)) {
-                    StatusPopup(
-                        sendState = uiState.currentSendState,
-                        processed = uiState.processedCount,
-                        total = uiState.totalCount,
-                        failedCount = uiState.failedCount,
-                        elapsedTime = uiState.elapsedTimeSeconds,
-                        isKeepTrying = uiState.isKeepTryingEnabled,
-                        onKeepTryingToggle = { viewModel.toggleKeepTrying(it) },
-                        statusIndicators = uiState.statusIndicators,
-                        batteryAdvice = uiState.batteryAdvice,
-                        onHide = { retryPopupHidden = true },
-                        countdownSeconds = if (uiState.isManualCountdownActive) uiState.manualCountdownSeconds else null,
-                        onCancel = {
-                            if (uiState.isManualCountdownActive) {
-                                viewModel.onCancelManualSend()
-                            } else {
-                                viewModel.onStopSending()
-                            }
-                        },
-                        onDismiss = { viewModel.dismissSuccessPopup() },
-                        completionStats = if (uiState.showSuccessPopup) uiState.completionStats else null,
-                        currentMessageStatus = uiState.currentMessageStatus
-                    )
+                    SendStatus(uiState, viewModel, onHide = { retryPopupHidden = true })
                 }
             }
 
@@ -430,75 +339,13 @@ fun MainScreen(viewModel: MainViewModel) {
                         selectedTab = 0
                         viewModel.resetTutorial()
                     },
+                    onNewLook = { viewModel.setClassicLook(false) },
                     onDismiss = { showSettings = false }
                 )
             }
 
-            uiState.duplicateContactError?.let { error ->
-                AlertDialog(
-                    onDismissRequest = { viewModel.dismissDuplicateError() },
-                    title = { Text("Already added") },
-                    text = {
-                        Text("${error.contactName} is already in the group ${error.groupName}, in ${error.scenarioName}.")
-                    },
-                    confirmButton = {
-                        Button(onClick = { viewModel.dismissDuplicateError() }) { Text("OK") }
-                    }
-                )
-            }
-
             scenarioToDelete?.let { ids ->
-                val chosen = uiState.scenarios.filter { it.id in ids }
-                val starred = chosen.any { it.isFavorite }
-                AlertDialog(
-                    onDismissRequest = { scenarioToDelete = null },
-                    title = {
-                        Text(
-                            when {
-                                starred -> "Starred scenarios are protected"
-                                chosen.size == 1 -> "Delete ${chosen[0].name}?"
-                                else -> "Delete ${chosen.size} scenarios?"
-                            }
-                        )
-                    },
-                    text = {
-                        Text(
-                            if (starred) "Remove the star first."
-                            else "Deletes its people, messages and alert words."
-                        )
-                    },
-                    confirmButton = {
-                        if (starred) TextButton(onClick = { scenarioToDelete = null }) { Text("OK") }
-                        else TextButton(
-                            onClick = {
-                                viewModel.onDeleteScenarios(ids)
-                                scenarioToDelete = null
-                            },
-                            colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
-                        ) { Text("Delete") }
-                    },
-                    dismissButton = {
-                        if (!starred) TextButton(onClick = { scenarioToDelete = null }) { Text("Keep") }
-                    }
-                )
-            }
-
-            if (uiState.showManualSendDialog) {
-                ManualSendDialog(
-                    onDismiss = { viewModel.dismissManualSend() },
-                    onConfirm = { captcha -> viewModel.onManualSendConfirmed(captcha) },
-                    captcha = uiState.currentCaptcha,
-                    recipientCount = remember(uiState.scenarios, uiState.currentScenario) { currentReach(uiState).people }
-                )
-            }
-
-            if (uiState.showAbuseLockoutDialog) {
-                AbuseLockoutDialog(
-                    secondsRemaining = uiState.abuseLockoutSecondsRemaining,
-                    overrideAvailable = uiState.abuseOverrideAvailable,
-                    onOverride = { viewModel.onAbuseOverride() },
-                    onDismiss = { viewModel.dismissAbuseLockout() }
-                )
+                DeletePlansDialog(ids, "scenario", uiState, viewModel) { scenarioToDelete = null }
             }
 
         }
@@ -522,35 +369,7 @@ fun MainScreen(viewModel: MainViewModel) {
         TutorialCompleteOverlay(onDismiss = { viewModel.completeTutorial() })
     }
 
-    if (uiState.showWhatsNew) {
-        AlertDialog(
-            onDismissRequest = { viewModel.dismissWhatsNew() },
-            title = {
-                Text("What's new in version ${BuildConfig.VERSION_NAME}")
-            },
-            text = {
-                when (val body = uiState.whatsNewBody) {
-                    null -> {
-                        // Still loading from GitHub
-                        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                            CircularProgressIndicator(modifier = Modifier.size(32.dp))
-                        }
-                    }
-                    else -> Column(
-                        modifier = Modifier.verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        plainReleaseNotes(body).forEach { Text(it, style = MaterialTheme.typography.bodyMedium) }
-                    }
-                }
-            },
-            confirmButton = {
-                Button(onClick = { viewModel.dismissWhatsNew() }) {
-                    Text("Got it")
-                }
-            }
-        )
-    }
+    AppDialogs(uiState, viewModel)
     } // closes outer Box
 }
 

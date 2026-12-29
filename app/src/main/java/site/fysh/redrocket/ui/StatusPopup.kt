@@ -213,7 +213,7 @@ private fun PopupButton(label: String, onClick: () -> Unit) {
 }
 
 /** "42 s", "3 min 5 s" or "2 hr 10 min". */
-private fun duration(seconds: Long): String = when {
+internal fun duration(seconds: Long): String = when {
     seconds < 60 -> "$seconds s"
     seconds < 3600 -> "${seconds / 60} min ${seconds % 60} s"
     else -> "${seconds / 3600} hr ${seconds % 3600 / 60} min"

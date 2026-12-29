@@ -43,7 +43,7 @@ object ReadinessCheck {
     private const val RESTRICTED_HINT =
         " Blocked? Open App info, tap the three dots, then \"Allow restricted settings\"."
 
-    fun evaluate(device: DeviceReadiness, scenarios: List<Scenario>, debugMode: Boolean): List<ReadinessItem> {
+    fun evaluate(device: DeviceReadiness, scenarios: List<Scenario>, debugMode: Boolean, noun: String = "scenario"): List<ReadinessItem> {
         val hint = if (device.mayHaveRestrictedSettings) RESTRICTED_HINT else ""
         return buildList {
             if (debugMode) add(
@@ -58,7 +58,7 @@ object ReadinessCheck {
             // The hint is long, so it is shown once
             add(smsItem(device, if (device.alertAccess) hint else ""))
             add(simItem(device))
-            add(scenarioItem(scenarios))
+            add(scenarioItem(scenarios, noun))
             add(
                 if (device.batteryExempt) ReadinessItem("Battery", ReadinessLevel.OK, "")
                 else ReadinessItem("Battery", ReadinessLevel.NOT_READY,
@@ -101,7 +101,7 @@ object ReadinessCheck {
         }
     }
 
-    private fun scenarioItem(scenarios: List<Scenario>): ReadinessItem {
+    private fun scenarioItem(scenarios: List<Scenario>, noun: String): ReadinessItem {
         fun item(level: ReadinessLevel, detail: String) =
             ReadinessItem("Contacts and messages", level, detail, ReadinessFix.SCENARIOS)
 
@@ -112,7 +112,7 @@ object ReadinessCheck {
 
         if (complete.isEmpty()) return item(ReadinessLevel.NOT_READY,
             "Add a contact with a valid number, and a message.")
-        if (sendable.isEmpty()) return ReadinessItem("Locked scenarios", ReadinessLevel.NOT_READY,
+        if (sendable.isEmpty()) return ReadinessItem("Locked ${noun}s", ReadinessLevel.NOT_READY,
             "Locked, so won't send: ${quoted(complete.map { it.name })}.", ReadinessFix.SCENARIOS)
 
         val problems = buildList {
@@ -129,7 +129,7 @@ object ReadinessCheck {
 
         val contacts = sendable.flatMap { it.reachable() }.distinctBy { it.getNormalizedNumber() }.size
         return ReadinessItem("Contacts and messages", ReadinessLevel.OK,
-            "${count(contacts, "contact")} in ${count(sendable.size, "scenario")}")
+            "${count(contacts, "contact")} in ${count(sendable.size, noun)}")
     }
 
     /** The headline for the whole check. */

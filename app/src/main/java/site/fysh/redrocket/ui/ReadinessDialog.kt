@@ -60,10 +60,10 @@ fun rememberReadiness(uiState: MainUiState, refresh: Int = 0): List<ReadinessIte
     var device by remember { mutableStateOf<DeviceReadiness?>(null) }
     val current = device ?: ReadinessReader.read(context).also { device = it }
     LaunchedEffect(focused, refresh) { device = ReadinessReader.read(context) }
-    return remember(current, uiState.scenarios, uiState.currentScenario, uiState.isDebugEnabled) {
+    return remember(current, uiState.scenarios, uiState.currentScenario, uiState.isDebugEnabled, uiState.planNoun) {
         // The open scenario may hold edits that are not saved to the list yet
         val scenarios = uiState.scenarios.map { if (it.id == uiState.currentScenario.id) uiState.currentScenario else it }
-        ReadinessCheck.evaluate(current, scenarios, uiState.isDebugEnabled)
+        ReadinessCheck.evaluate(current, scenarios, uiState.isDebugEnabled, uiState.planNoun)
     }
 }
 
@@ -109,7 +109,7 @@ fun ReadinessDialog(uiState: MainUiState, onOpenSettings: () -> Unit, onDismiss:
                     verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
                     items.forEach { item ->
-                        ReadinessRow(item) {
+                        ReadinessRow(item, plansPlace = if (uiState.classicLook) "Alert System" else "People") {
                             when (item.fix) {
                                 ReadinessFix.SMS_PERMISSION ->
                                     smsLauncher.launch(arrayOf(Manifest.permission.SEND_SMS, Manifest.permission.RECEIVE_SMS))
@@ -137,7 +137,7 @@ fun ReadinessDialog(uiState: MainUiState, onOpenSettings: () -> Unit, onDismiss:
 }
 
 @Composable
-private fun ReadinessRow(item: ReadinessItem, onFix: () -> Unit) {
+private fun ReadinessRow(item: ReadinessItem, plansPlace: String, onFix: () -> Unit) {
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Icon(
             item.level.icon(),
@@ -165,7 +165,7 @@ private fun ReadinessRow(item: ReadinessItem, onFix: () -> Unit) {
                 ReadinessFix.BATTERY -> "Allow background use"
                 ReadinessFix.APP_INFO -> "Open App info"
                 ReadinessFix.NOTIFICATIONS -> "Turn on notifications"
-                ReadinessFix.SCENARIOS -> "Fix in Alert System"
+                ReadinessFix.SCENARIOS -> "Fix in $plansPlace"
                 ReadinessFix.APP_SETTINGS -> "Open Settings"
             }
             if (label != null) {

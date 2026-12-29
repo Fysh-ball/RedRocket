@@ -216,4 +216,23 @@ class MessageQueueManagerTest {
         queue.markSuccess(retry)
         assertFalse(queue.queueStatusFlow.value.isRetrying)
     }
+
+    @Test
+    fun `every text keeps its state until the queue is cleared`() = runBlocking {
+        val queue = MessageQueueManager(FakeDao())
+        fun states() = queue.queueStatusFlow.value.texts.map { it.state }
+        queue.enqueueScenario(listOf(Recipient("A", "555-010-0001"), Recipient("B", "555-010-0002")), "msg", "s1")
+        assertEquals(listOf(TextState.WAITING, TextState.WAITING), states())
+        val first = queue.nextTask()!!
+        assertEquals(listOf(TextState.SENDING, TextState.WAITING), states())
+        queue.markSuccess(first)
+        queue.handleFailure(queue.nextTask()!!)
+        assertEquals(listOf(TextState.SENT, TextState.RETRYING), states())
+        queue.requeueForLazarus(queue.nextRetryTask()!!)
+        assertEquals(listOf(TextState.SENT, TextState.RETRYING), states())
+        queue.moveRetriesToFailed()
+        assertEquals(listOf(TextState.SENT, TextState.FAILED), states())
+        queue.resetIfIdle()
+        assertEquals(emptyList<TextState>(), states())
+    }
 }

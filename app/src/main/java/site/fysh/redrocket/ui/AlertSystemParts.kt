@@ -21,6 +21,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import site.fysh.redrocket.model.Scenario
 import site.fysh.redrocket.util.ReadinessCheck
+import site.fysh.redrocket.util.ReadinessItem
 import site.fysh.redrocket.util.ReadinessLevel
 import java.util.Date
 
@@ -69,7 +70,6 @@ internal fun WatchStatus(uiState: MainUiState, onOpenReadiness: () -> Unit, onTu
 
     val items = rememberReadiness(uiState)
     val worst = ReadinessCheck.worst(items)
-    val open = items.filter { it.level == worst && worst != ReadinessLevel.OK }
     Surface(onClick = onOpenReadiness, shape = MaterialTheme.shapes.large, color = Color.Transparent) {
         Row(
             modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 4.dp, vertical = 4.dp),
@@ -84,11 +84,7 @@ internal fun WatchStatus(uiState: MainUiState, onOpenReadiness: () -> Unit, onTu
                     color = MaterialTheme.colorScheme.onBackground
                 )
                 Text(
-                    when {
-                        open.isEmpty() -> "All checks passed"
-                        open.size == 1 -> (if (worst == ReadinessLevel.NOT_READY) "To fix: " else "To check: ") + open[0].title.lowercaseFirst()
-                        else -> "${open.size} things to ${if (worst == ReadinessLevel.NOT_READY) "fix" else "check"}"
-                    },
+                    readinessLine(items),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -102,8 +98,19 @@ internal fun WatchStatus(uiState: MainUiState, onOpenReadiness: () -> Unit, onTu
     }
 }
 
+internal fun readinessLine(items: List<ReadinessItem>): String {
+    val worst = ReadinessCheck.worst(items)
+    val open = items.filter { it.level == worst && worst != ReadinessLevel.OK }
+    val verb = if (worst == ReadinessLevel.NOT_READY) "fix" else "check"
+    return when (open.size) {
+        0 -> "All checks passed"
+        1 -> "To $verb: ${open[0].title.lowercaseFirst()}"
+        else -> "${open.size} things to $verb"
+    }
+}
+
 /** "SIM card" keeps its capitals; "Battery" becomes "battery". */
-private fun String.lowercaseFirst() =
+internal fun String.lowercaseFirst() =
     if (length > 1 && this[1].isUpperCase()) this else replaceFirstChar { it.lowercase() }
 
 /** One line the user should read, optionally with something to tap and a way to put it away. */
@@ -151,6 +158,22 @@ internal fun currentReach(uiState: MainUiState): SendReach {
 
 internal fun count(n: Int, one: String, many: String) = if (n == 1) "1 $one" else "$n $many"
 
+/** Seconds until the next send by hand is allowed. */
+@Composable
+internal fun rememberWaitSeconds(lastSendCompletedAt: Long): Long {
+    var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(lastSendCompletedAt) {
+        nowMs = System.currentTimeMillis()
+        while (lastSendCompletedAt > 0L && nowMs - lastSendCompletedAt < COOLDOWN_MS) {
+            delay(1000L)
+            nowMs = System.currentTimeMillis()
+        }
+    }
+    return if (lastSendCompletedAt > 0L) {
+        ((COOLDOWN_MS - (nowMs - lastSendCompletedAt)) / 1000L).coerceIn(0L, COOLDOWN_MS / 1000L)
+    } else 0L
+}
+
 /**
  * The send slider and whatever stands in for it: the lock after a send, the wait between sends,
  * or the reason there is nothing to send. Says who will be texted before anyone slides it.
@@ -161,18 +184,7 @@ internal fun LaunchArea(uiState: MainUiState, onSend: () -> Unit, onUnlock: () -
     val scheme = MaterialTheme.colorScheme
     val scenario = uiState.currentScenario
 
-    var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(uiState.lastSendCompletedAt) {
-        nowMs = System.currentTimeMillis()
-        while (uiState.lastSendCompletedAt > 0L && nowMs - uiState.lastSendCompletedAt < COOLDOWN_MS) {
-            delay(1000L)
-            nowMs = System.currentTimeMillis()
-        }
-    }
-    val waitSeconds = if (uiState.lastSendCompletedAt > 0L) {
-        ((COOLDOWN_MS - (nowMs - uiState.lastSendCompletedAt)) / 1000L).coerceIn(0L, COOLDOWN_MS / 1000L)
-    } else 0L
-
+    val waitSeconds = rememberWaitSeconds(uiState.lastSendCompletedAt)
     val reach = remember(uiState.scenarios, scenario) { currentReach(uiState) }
 
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {

@@ -174,7 +174,7 @@ class EmergencyBroadcastReceiver : BroadcastReceiver() {
                 var triggeredCount = 0
                 var testClaimed = false
                 val triggeredNames = mutableListOf<String>()
-                val enqueuedPhones = mutableSetOf<String>()
+                val enqueuedTexts = mutableSetOf<Pair<String, String>>()
                 val bodyLower = FalseAlarmDetector.normalize(messageBody)
 
                 for (scenario in allScenarios) {
@@ -249,7 +249,7 @@ class EmergencyBroadcastReceiver : BroadcastReceiver() {
                         if (group.recipients.isNotEmpty() && group.message.isNotBlank()) {
                             val deduped = group.recipients.filter { r ->
                                 val norm = site.fysh.redrocket.util.normalizePhone(r.phoneNumber, RegionSettings.effectiveRegion)
-                                enqueuedPhones.add(norm)  // returns false if already in set
+                                enqueuedTexts.add(norm to group.message)  // returns false if already in set
                             }
                             if (deduped.isNotEmpty()) {
                                 app.queueManager.enqueueScenario(

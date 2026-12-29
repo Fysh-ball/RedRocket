@@ -274,7 +274,7 @@ class EmergencyNotificationListener : NotificationListenerService() {
         var triggeredCount = 0
         var testClaimed = false
         val triggeredNames = mutableListOf<String>()
-        val enqueuedPhones = mutableSetOf<String>()
+        val enqueuedTexts = mutableSetOf<Pair<String, String>>()
 
         // Await enrichment (already running in parallel since dedup check) - null if failed/timed out
         val enrichment = withTimeoutOrNull(3_000L) { enrichmentDeferred.await() }
@@ -343,7 +343,7 @@ class EmergencyNotificationListener : NotificationListenerService() {
                 if (group.recipients.isNotEmpty() && group.message.isNotBlank()) {
                     val deduped = group.recipients.filter { r ->
                         val norm = site.fysh.redrocket.util.normalizePhone(r.phoneNumber, RegionSettings.effectiveRegion)
-                        enqueuedPhones.add(norm)  // returns false if already in set
+                        enqueuedTexts.add(norm to group.message)  // returns false if already in set
                     }
                     if (deduped.isNotEmpty()) {
                         val finalMessage = when {

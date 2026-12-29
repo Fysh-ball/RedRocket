@@ -1,6 +1,8 @@
 package site.fysh.redrocket.util
 
 import android.util.Log
+import site.fysh.redrocket.ui.ALERT_SYSTEM_NAMES
+import site.fysh.redrocket.ui.REGION_PRESETS
 import java.text.Normalizer
 
 /**
@@ -349,6 +351,12 @@ object FalseAlarmDetector {
         "এটি একটি মহড়া", "এটি একটি পরীক্ষা"
     ).map { normalize(it) }
 
+    /** Every phrase the app itself can fill into the user's list. */
+    private val FILLED_IN_PHRASES = REGION_PRESETS.flatMap { it.phrases }.map { normalize(it) }.toSet()
+
+    /** The filled-in phrases that say "test" or "drill". Names of alert systems also appear in real alerts. */
+    private val REGION_TEST_PHRASES = FILLED_IN_PHRASES - ALERT_SYSTEM_NAMES
+
     // RED trigger phrases: life-threatening conditions that ALWAYS trigger
     // These bypass sensitivity (threshold has no effect) but still respect:
     //   • Hard Block (step 3) - explicit test phrase prevents triggering
@@ -608,7 +616,7 @@ object FalseAlarmDetector {
      *  • User Block Phrases - user-defined phrases (any language) checked the same way as
      *                         the built-in Hard Block. Override phrases still cancel them.
      *
-     * With [allowTestAlerts] the built-in test phrases no longer block. They are also seeded into
+     * With [allowTestAlerts] the built-in test phrases no longer block. They are also filled into
      * the user's own list, so those copies are skipped too; phrases the user wrote still block.
      */
     fun isBlockedDespiteKeywordMatch(
@@ -622,7 +630,7 @@ object FalseAlarmDetector {
             return true
         }
         val normalizedUserPhrases = userBlockPhrases.map { normalize(it) }
-            .filterNot { allowTestAlerts && it in HARD_TEST_PHRASES }
+            .filterNot { allowTestAlerts && (it in HARD_TEST_PHRASES || it in FILLED_IN_PHRASES) }
         val hasHardTest = (!allowTestAlerts && HARD_TEST_PHRASES.hitIn(content) != null)
                        || normalizedUserPhrases.any { it.isNotBlank() && content.contains(it) }
         if (!hasHardTest) return false
@@ -747,7 +755,7 @@ object FalseAlarmDetector {
         }
 
         // Step 3: Hard Block - explicit test phrase
-        val hardTestHit = HARD_TEST_PHRASES.hitIn(content)
+        val hardTestHit = HARD_TEST_PHRASES.hitIn(content) ?: if (allowTestAlerts) regionTestPhraseIn(content) else null
         if (hardTestHit != null) {
             Log.i(TAG, "HARD BLOCK: '$hardTestHit' - ${if (allowTestAlerts) "test alerts allowed, TRIGGERING" else "DO NOT TRIGGER"}")
             return allowTestAlerts
@@ -868,11 +876,20 @@ object FalseAlarmDetector {
     }
 
     /**
+     * First region preset phrase that states a test in normalized [content], or null. Whole words only:
+     * "be alert test" must not hit "be alert, tests show the water is contaminated".
+     */
+    private fun regionTestPhraseIn(content: String): String? = REGION_TEST_PHRASES.firstOrNull { containsWord(content, it) }
+
+    /**
      * True if [content] is a test broadcast as far as sending is concerned: it says so, and does
      * not also say "this is not a test". A message sent for it must be marked as a test.
      */
-    fun isTestAlert(content: String): Boolean =
-        isExplicitTestBroadcast(content) && OVERRIDE_PHRASES.hitIn(normalize(content)) == null
+    fun isTestAlert(content: String): Boolean {
+        val normalized = normalize(content)
+        return (isExplicitTestBroadcast(content) || regionTestPhraseIn(normalized) != null) &&
+            OVERRIDE_PHRASES.hitIn(normalized) == null
+    }
 
     /** What contacts receive when a test alert sends. The first words must rule out a real emergency. */
     fun markAsTest(message: String): String = "TEST ONLY - NOT A REAL EMERGENCY.\n\n$message"

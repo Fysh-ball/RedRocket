@@ -9,6 +9,7 @@ import androidx.core.app.NotificationCompat
 import site.fysh.redrocket.EmergencyApp
 import site.fysh.redrocket.model.SendState
 import site.fysh.redrocket.queue.MessageStatus
+import site.fysh.redrocket.ui.openSendingIntent
 import site.fysh.redrocket.queue.QueueStatus
 import kotlinx.coroutines.*
 import site.fysh.redrocket.utils.AppLogger
@@ -304,7 +305,7 @@ class EmergencySendingService : Service() {
                     val completionText = "${status.successCount} delivered, ${status.failedCount} failed"
                     val openPi = PendingIntent.getActivity(
                         this, 2,  // distinct request code — 0 = foreground open, 1 = stop action
-                        Intent(this, site.fysh.redrocket.ui.MainActivity::class.java),
+                        openSendingIntent(this),
                         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
                     )
                     val completionNotif = NotificationCompat.Builder(this, CHANNEL_ID)
@@ -334,8 +335,7 @@ class EmergencySendingService : Service() {
         status: QueueStatus?,
         sendState: SendState?
     ): Notification {
-        val openIntent = Intent(this, site.fysh.redrocket.ui.MainActivity::class.java)
-        val openPendingIntent = PendingIntent.getActivity(this, 0, openIntent, PendingIntent.FLAG_IMMUTABLE)
+        val openPendingIntent = PendingIntent.getActivity(this, 0, openSendingIntent(this), PendingIntent.FLAG_IMMUTABLE)
 
         val stopIntent = Intent(this, EmergencySendingService::class.java).apply {
             action = ACTION_STOP

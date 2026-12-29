@@ -155,7 +155,7 @@ fun LogsDialog(
 
 private fun LogEntry.eventTypeLabel(): String = when (eventType) {
     "emergency_detected"  -> "Emergency Detected"
-    "scenario_triggered"  -> "Scenario Triggered"
+    "scenario_triggered"  -> "Plan Triggered"
     "group_processed"     -> "Group Processed"
     "message_sent"        -> "Message Sent"
     "message_failed"      -> "Message Failed"

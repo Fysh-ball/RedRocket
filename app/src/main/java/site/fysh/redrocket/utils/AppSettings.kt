@@ -23,6 +23,8 @@ class AppSettings(private val context: Context) {
         val THEME               = stringPreferencesKey("theme")
         val REPLY_LISTEN_HOURS  = intPreferencesKey("reply_listen_hours")
         val PRESETS_OFFERED     = booleanPreferencesKey("presets_offered")
+        val STOP_PHRASES_FILLED = booleanPreferencesKey("stop_phrases_filled")
+        val CLASSIC_LOOK        = booleanPreferencesKey("classic_look")
         val ALERT_SENSITIVITY   = stringPreferencesKey("alert_sensitivity")
         val FORCE_SEND_USED       = booleanPreferencesKey("force_send_used")
         val TUTORIAL_SHOWN        = booleanPreferencesKey("tutorial_shown")
@@ -42,6 +44,10 @@ class AppSettings(private val context: Context) {
     val theme: Flow<String>            = context.dataStore.data.map { it[THEME] ?: "SYSTEM" }
     val replyListenHours: Flow<Int>    = context.dataStore.data.map { it[REPLY_LISTEN_HOURS] ?: 1 }
     val presetsOffered: Flow<Boolean>  = context.dataStore.data.map { it[PRESETS_OFFERED] ?: false }
+    /** True once the starting stop phrases were filled in, or deliberately not. Never reset. */
+    val stopPhrasesFilled: Flow<Boolean> = context.dataStore.data.map { it[STOP_PHRASES_FILLED] ?: false }
+    /** The look the app had before 2.3.0, with its own colour themes. */
+    val classicLook: Flow<Boolean>     = context.dataStore.data.map { it[CLASSIC_LOOK] ?: false }
     val alertSensitivity: Flow<String> = context.dataStore.data.map { it[ALERT_SENSITIVITY] ?: "MEDIUM" }
     val forceSendUsed: Flow<Boolean>   = context.dataStore.data.map { it[FORCE_SEND_USED] ?: false }
     val tutorialShown: Flow<Boolean>   = context.dataStore.data.map { it[TUTORIAL_SHOWN] ?: false }
@@ -87,6 +93,14 @@ class AppSettings(private val context: Context) {
 
     suspend fun setPresetsOffered(offered: Boolean) {
         context.dataStore.edit { it[PRESETS_OFFERED] = offered }
+    }
+
+    suspend fun setStopPhrasesFilled() {
+        context.dataStore.edit { it[STOP_PHRASES_FILLED] = true }
+    }
+
+    suspend fun setClassicLook(classic: Boolean) {
+        context.dataStore.edit { it[CLASSIC_LOOK] = classic }
     }
 
     suspend fun setAlertSensitivity(sensitivity: String) {

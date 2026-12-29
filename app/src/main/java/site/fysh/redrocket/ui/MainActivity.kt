@@ -1,5 +1,7 @@
 package site.fysh.redrocket.ui
 
+import android.content.Context
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.Modifier
@@ -17,10 +19,19 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.viewmodel.compose.viewModel
 import site.fysh.redrocket.EmergencyApp
+import site.fysh.redrocket.ui.look3.Look3App
+import site.fysh.redrocket.ui.look3.Look3Theme
 import site.fysh.redrocket.ui.theme.EmergencyAppTheme
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
+    private var isSendingAsked by mutableStateOf(false)
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        isSendingAsked = intent.action == ACTION_OPEN_SENDING
+    }
+
     /** Android always allows the sending service to start while the app is on screen. */
     override fun onResume() {
         super.onResume()
@@ -35,6 +46,7 @@ class MainActivity : ComponentActivity() {
         installSplashScreen()
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        if (savedInstanceState == null) isSendingAsked = intent.action == ACTION_OPEN_SENDING
         setContent {
             val context = LocalContext.current
             val app = context.applicationContext as EmergencyApp
@@ -52,13 +64,20 @@ class MainActivity : ComponentActivity() {
                 AppTheme.GRAY   -> true  // always dark
             }
             val trueDark = uiState.theme == AppTheme.NIGHT
-            // The status and navigation bar icons follow the theme chosen in the app, not the phone's
-            LaunchedEffect(darkTheme) {
+            // The status and navigation bar icons follow the theme chosen in the app, not the phone's.
+            // The new look then sets its own clock colour per page.
+            LaunchedEffect(darkTheme, uiState.classicLook) {
                 val clear = android.graphics.Color.TRANSPARENT
                 val bars = if (darkTheme) SystemBarStyle.dark(clear) else SystemBarStyle.light(clear, clear)
                 enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
             }
-            EmergencyAppTheme(darkTheme = darkTheme, trueDark = trueDark) {
+            // Classic has no page for it, and a later change of look must not open it
+            LaunchedEffect(uiState.classicLook, uiState.isInitializing, isSendingAsked) {
+                if (uiState.classicLook && !uiState.isInitializing) isSendingAsked = false
+            }
+            if (!uiState.classicLook && !uiState.isInitializing) {
+                Look3Theme(darkTheme) { Look3App(viewModel, isSendingAsked, onSendingOpened = { isSendingAsked = false }) }
+            } else EmergencyAppTheme(darkTheme = darkTheme, trueDark = trueDark) {
                 val stage = when {
                     uiState.isInitializing -> Stage.LOADING
                     uiState.isFirstLaunch -> Stage.FIRST_LAUNCH
@@ -82,5 +101,11 @@ class MainActivity : ComponentActivity() {
         }
     }
 }
+
+private const val ACTION_OPEN_SENDING = "site.fysh.redrocket.OPEN_SENDING"
+
+/** Opens the app like its icon does; the new look goes on to the sending dashboard. */
+internal fun openSendingIntent(context: Context) = Intent(context, MainActivity::class.java)
+    .setAction(ACTION_OPEN_SENDING).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
 
 private enum class Stage { LOADING, FIRST_LAUNCH, MAIN }

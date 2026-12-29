@@ -320,3 +320,13 @@ val REGION_PRESETS: List<RegionPreset> = listOf(
 fun regionPresetFor(countryCode: String): RegionPreset =
     REGION_PRESETS.find { it.countryCode.equals(countryCode, ignoreCase = true) }
         ?: REGION_PRESETS.first { it.countryCode == "US" }
+
+/** Preset phrases that name an alert system instead of a test. */
+val ALERT_SYSTEM_NAMES = setOf("standard emergency warning signal", "alertready", "ipaws")
+
+/**
+ * The phrases a new install starts with. Australia's and Canada's system names open their real
+ * alerts, so filling those in would silence them; "ipaws" is part of the approved United States list.
+ */
+fun startingStopPhrases(countryCode: String): List<String> =
+    regionPresetFor(countryCode).phrases - (ALERT_SYSTEM_NAMES - "ipaws")

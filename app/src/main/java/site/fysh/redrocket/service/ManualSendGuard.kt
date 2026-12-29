@@ -67,13 +67,13 @@ class ManualSendGuard(
                     }
                 }
                 // Then enqueue only successfully locked scenarios
-                val enqueuedPhones = mutableSetOf<String>()
+                val enqueuedTexts = mutableSetOf<Pair<String, String>>()
                 for (scenario in lockedScenarios) {
                     for (group in scenario.groups) {
                         if (group.recipients.isNotEmpty() && group.message.isNotBlank()) {
                             val deduped = group.recipients.filter { r ->
                                 val norm = normalizePhone(r.phoneNumber, RegionSettings.effectiveRegion)
-                                enqueuedPhones.add(norm)
+                                enqueuedTexts.add(norm to group.message)
                             }
                             if (deduped.isNotEmpty()) {
                                 queueManager.enqueueScenario(deduped, group.message, scenario.id)

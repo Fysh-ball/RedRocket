@@ -23,59 +23,46 @@ package site.fysh.redrocket.ui
  * built on one would never send.
  */
 
-// English
+// English. Taken from real alerts; AlertWordsFromRealAlertsTest holds the texts and their sources.
 private val PRESETS_EN = listOf(
     TriggerPreset("Chemical / Hazmat", listOf(
-        "hazmat", "hazardous materials", "chemical spill",
-        "toxic release", "shelter in place", "chemical emergency"
+        "hazardous materials"
     ), "⚠️"),
     TriggerPreset("Earthquake", listOf(
-        "earthquake warning", "earthquake", "seismic alert",
-        "tremor", "aftershock"
+        "earthquake detected", "shakealert"
     ), "⚡"),
     TriggerPreset("Flood", listOf(
-        "flash flood warning", "flood warning", "flood emergency",
-        "flood advisory", "coastal flooding"
+        "flash flood warning", "flash flood emergency", "flood warning", "coastal flood warning"
     ), "💧"),
     TriggerPreset("General Emergency", listOf(
-        "evacuation immediate", "civil danger warning",
-        "immediate threat to life", "disaster declaration"
+        "mandatory evacuation", "evacuation immediate", "civil danger warning"
     ), "🆘"),
     TriggerPreset("Hurricane / Cyclone", listOf(
-        "hurricane warning", "hurricane emergency", "tropical storm warning",
-        "storm surge warning", "cyclone warning", "extreme wind warning"
+        "hurricane warning", "tropical storm warning", "storm surge warning", "extreme wind warning", "typhoon warning", "cyclone warning"
     ), "🌀"),
     TriggerPreset("Nuclear / Radiological", listOf(
-        "nuclear power plant", "radiological hazard", "radiation warning",
-        "fallout", "nuclear incident", "radioactive release"
+        "nuclear", "radiological"
     ), "☢️"),
     TriggerPreset("Nuclear Missile Strike", listOf(
-        "missile warning", "ballistic missile", "nuclear strike",
-        "incoming missile"
+        "ballistic missile threat", "missile threat inbound"
     ), "🚀"),
     TriggerPreset("Severe Thunderstorm", listOf(
-        "severe thunderstorm warning", "severe thunderstorm",
-        "destructive hail", "damaging winds", "thunderstorm emergency"
+        "severe thunderstorm warning", "destructive winds"
     ), "⛈️"),
     TriggerPreset("Tornado", listOf(
-        "tornado warning", "tornado emergency", "confirmed tornado",
-        "radar indicated tornado"
+        "tornado warning", "tornado emergency", "tornado spotted"
     ), "🌪️"),
     TriggerPreset("Tsunami", listOf(
-        "tsunami warning", "tsunami advisory", "tsunami watch",
-        "move to higher ground", "tsunami threat"
+        "tsunami warning", "tsunami advisory", "tsunami danger"
     ), "🌊"),
     TriggerPreset("Volcano", listOf(
-        "volcanic eruption", "volcano warning", "lava flow",
-        "ashfall warning", "eruption warning"
+        "volcanic eruption", "lava eruption", "ashfall warning"
     ), "🌋"),
     TriggerPreset("Wildfire", listOf(
-        "wildfire", "red flag warning", "fire evacuation order",
-        "forest fire", "brush fire", "fire warning"
+        "wildfire", "fire warning", "red flag warning"
     ), "🔥"),
     TriggerPreset("Winter Storm", listOf(
-        "winter storm warning", "blizzard warning", "ice storm warning",
-        "winter storm watch", "heavy snow warning"
+        "winter storm warning", "blizzard warning", "ice storm warning", "snow squall warning"
     ), "❄️")
 )
 

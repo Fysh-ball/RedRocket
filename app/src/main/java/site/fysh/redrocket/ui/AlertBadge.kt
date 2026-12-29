@@ -40,7 +40,7 @@ internal fun resolveAlertBadge(source: String, content: String): AlertBadge {
         lower.contains("alerte amber") || lower.contains("alerte enlevement") ||
         lower.contains("enlevement enfant")) {
         return AlertBadge(
-            label = "AMBER Alert",
+            label = "Missing child",
             badgeBackground = Color(0xFFE65100).copy(alpha = 0.15f),
             badgeText = Color(0xFFBF360C)
         )

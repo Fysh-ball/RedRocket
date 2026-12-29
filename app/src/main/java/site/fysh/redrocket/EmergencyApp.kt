@@ -7,6 +7,7 @@ import android.telephony.SubscriptionManager
 import android.util.Log
 import site.fysh.redrocket.BuildConfig
 import site.fysh.redrocket.model.AppDatabase
+import site.fysh.redrocket.model.fillStopPhrasesOnce
 import site.fysh.redrocket.queue.AdaptiveSendController
 import site.fysh.redrocket.queue.MessageQueueManager
 import site.fysh.redrocket.service.LazarusRetrySystem
@@ -137,6 +138,16 @@ class EmergencyApp : Application() {
         }
 
         appScope.launch { resumeUnsent() }
+
+        appScope.launch {
+            fillStopPhrasesOnce(
+                database.blockPhraseDao(),
+                RegionSettings.effectiveRegion,
+                alreadyDecided = settings.stopPhrasesFilled.first(),
+                isNewInstall = settings.isFirstLaunch.first(),
+                markDecided = settings::setStopPhrasesFilled
+            )
+        }
 
         Log.i("EmergencyApp", "Core messaging components initialized.")
     }

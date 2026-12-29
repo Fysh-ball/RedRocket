@@ -13,6 +13,9 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import site.fysh.redrocket.EmergencyApp
 import site.fysh.redrocket.model.*
+import site.fysh.redrocket.ui.look3.PlanDraft
+import site.fysh.redrocket.ui.look3.alreadyIn
+import site.fysh.redrocket.ui.look3.planToSave
 import site.fysh.redrocket.util.AlertSensitivity
 import site.fysh.redrocket.util.RegionSettings
 import site.fysh.redrocket.util.normalizePhone
@@ -124,6 +127,9 @@ class MainViewModel(
     init {
         // Load settings
         viewModelScope.launch {
+            // Known before the first page is drawn, so Classic never opens with a flash of the new look
+            val classic = settings.classicLook.first()
+            _uiState.update { it.copy(classicLook = classic) }
             settings.isFirstLaunch.collect { first ->
                 _uiState.update { it.copy(isFirstLaunch = first, isInitializing = false) }
             }
@@ -188,6 +194,11 @@ class MainViewModel(
                     else    -> AppTheme.SYSTEM
                 }
                 _uiState.update { it.copy(theme = theme) }
+            }
+        }
+        viewModelScope.launch {
+            settings.classicLook.collect { classic ->
+                _uiState.update { it.copy(classicLook = classic) }
             }
         }
 
@@ -422,6 +433,7 @@ class MainViewModel(
                             processedCount = processed,
                             totalCount = total,
                             failedCount = failedCount,
+                            texts = status.texts,
                             isSending = remaining > 0,
                             elapsedTimeSeconds = frozenElapsed,
                             statusIndicators = indicators,
@@ -590,6 +602,13 @@ class MainViewModel(
         }
     }
 
+    /** Saves the answers of the four questions as a plan. */
+    fun savePlan(draft: PlanDraft) {
+        flushPendingEdit()
+        undoStack.clear()
+        viewModelScope.launch { createAndSelectScenario(planToSave(draft, _uiState.value.scenarios)) }
+    }
+
     private suspend fun createAndSelectScenario(newScenario: Scenario) {
         // Cache the new ID before the insert so the getAllScenarios() Flow collector
         // picks up the correct scenario when it emits in response to the insert.
@@ -686,33 +705,15 @@ class MainViewModel(
             // Already in this group - silently skip
             if (norm in currentGroupPhones) return@filter false
 
-            // Check same scenario's other groups
-            val sameScenarioConflict = current.groups
-                .filter { it.id != groupId }
-                .firstOrNull { g -> g.recipients.any { normalizePhone(it.phoneNumber, region) == norm } }
-            if (sameScenarioConflict != null) {
+            // The new look allows one person in several plans; a send texts each number every different message once
+            val others = if (_uiState.value.classicLook) _uiState.value.scenarios else emptyList()
+            val conflict = alreadyIn(current, groupId, others) { normalizePhone(it.phoneNumber, region) == norm }
+            if (conflict != null) {
                 if (firstDuplicate == null) {
                     firstDuplicate = DuplicateContactInfo(
                         contactName = r.name.ifBlank { r.phoneNumber },
-                        scenarioName = current.name,
-                        groupName = sameScenarioConflict.name
-                    )
-                }
-                return@filter false
-            }
-
-            // Check other scenarios
-            val otherScenario = _uiState.value.scenarios
-                .filter { it.id != current.id }
-                .firstOrNull { s -> s.allRecipients().any { normalizePhone(it.phoneNumber, region) == norm } }
-            if (otherScenario != null) {
-                val conflictGroup = otherScenario.groups
-                    .firstOrNull { g -> g.recipients.any { normalizePhone(it.phoneNumber, region) == norm } }
-                if (firstDuplicate == null) {
-                    firstDuplicate = DuplicateContactInfo(
-                        contactName = r.name.ifBlank { r.phoneNumber },
-                        scenarioName = otherScenario.name,
-                        groupName = conflictGroup?.name ?: "Unknown"
+                        scenarioName = conflict.first,
+                        groupName = conflict.second
                     )
                 }
                 return@filter false
@@ -929,6 +930,7 @@ class MainViewModel(
                         isSending = true,
                         isManualCountdownActive = false,
                         totalCount = totalRecipients,
+                        texts = emptyList(),
                         abuseLevel = newAbuseLevel
                     ) }
                     AppLogger.log(app.database, viewModelScope, "manual_send",
@@ -1023,6 +1025,7 @@ class MainViewModel(
                 processedCount = 0,
                 elapsedTimeSeconds = 0,
                 completionStats = null,
+                texts = it.texts.map { text -> if (text.state == TextState.SENT || text.state == TextState.FAILED) text else text.copy(state = TextState.STOPPED) },
                 isManualCountdownActive = false
             )
         }
@@ -1130,6 +1133,10 @@ class MainViewModel(
         viewModelScope.launch {
             settings.setTheme(theme.name)
         }
+    }
+
+    fun setClassicLook(classic: Boolean) {
+        viewModelScope.launch { settings.setClassicLook(classic) }
     }
 
     fun openResponseDashboard() {
@@ -1345,7 +1352,7 @@ class MainViewModel(
                     return@launch
                 }
                 stream.use { it.write(json.toByteArray()) }
-                _uiState.update { it.copy(userMessage = "Exported ${scenarios.size} scenario(s)") }
+                _uiState.update { it.copy(userMessage = "Exported ${scenarios.size} ${_uiState.value.planNoun}(s)") }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -1430,7 +1437,7 @@ class MainViewModel(
                     }
                 }
                 val note = if (isNewerBackup) ". This backup is from a newer version of Red Rocket, so some of it may be missing." else ""
-                _uiState.update { it.copy(userMessage = "Imported ${scenarios.size} scenario(s)$note") }
+                _uiState.update { it.copy(userMessage = "Imported ${scenarios.size} ${_uiState.value.planNoun}(s)$note") }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -1537,6 +1544,8 @@ data class MainUiState(
     val processedCount: Int = 0,
     val totalCount: Int = 0,
     val failedCount: Int = 0,
+    /** Every text of the newest send. Kept after the send is closed, gone when the app restarts. */
+    val texts: List<QueuedText> = emptyList(),
     val elapsedTimeSeconds: Long = 0,
     val isKeepTryingEnabled: Boolean = true,
     val isDebugEnabled: Boolean = false,
@@ -1560,6 +1569,7 @@ data class MainUiState(
     val isNotificationPermissionGranted: Boolean = false,
     val lastSendCompletedAt: Long = 0L,
     val theme: AppTheme = AppTheme.SYSTEM,
+    val classicLook: Boolean = false,
     val showResponseDashboard: Boolean = false,
     val abuseLevel: AbuseLevel = AbuseLevel.NONE,
     val showAbuseLockoutDialog: Boolean = false,
@@ -1585,4 +1595,7 @@ data class MainUiState(
     /** URI string of the user-chosen auto-backup folder. Empty = use app-private fallback. */
     val autoBackupUri: String = "",
     val isLocationEnrichmentEnabled: Boolean = false
-)
+) {
+    /** What the look on screen calls a plan. */
+    val planNoun: String get() = if (classicLook) "scenario" else "plan"
+}

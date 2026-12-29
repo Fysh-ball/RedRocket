@@ -52,16 +52,17 @@ import site.fysh.redrocket.R
 import site.fysh.redrocket.util.AlertSensitivity
 
 /** Taps on the version number that unlock the debug tools. */
-private const val DEV_TAPS = 7
+internal const val DEV_TAPS = 7
 
 private val THEMES = listOf(
+    null to "New look",
     AppTheme.SYSTEM to "Same as phone",
     AppTheme.GRAY to "Graphite gray",
     AppTheme.LIGHT to "Pure light",
     AppTheme.NIGHT to "Deep night"
 )
 
-private val SENSITIVITIES = listOf(
+internal val SENSITIVITIES = listOf(
     AlertSensitivity.HIGH to "All alerts",
     AlertSensitivity.MEDIUM to "Serious emergencies",
     AlertSensitivity.LOW to "Critical only"
@@ -95,6 +96,7 @@ fun SettingsDialog(
     onSendTestMessage: (String) -> Unit = {},
     onLocationEnrichmentToggle: (Boolean) -> Unit = {},
     onReplayTutorial: () -> Unit = {},
+    onNewLook: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     var showTestSend by remember { mutableStateOf(false) }
@@ -103,27 +105,7 @@ fun SettingsDialog(
     val devUnlocked = !BuildConfig.IS_PRODUCTION && (uiState.isDebugEnabled || devTapCount >= DEV_TAPS)
     val context = LocalContext.current
 
-    val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
-        uri?.let(onExportScenarios)
-    }
-    val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        uri?.let(onImportScenarios)
-    }
-    val backupFolderLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
-        uri?.let(onSetAutoBackupFolder)
-    }
-    val locationLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) onLocationEnrichmentToggle(true)
-        else Toast.makeText(context, "Location is blocked for Red Rocket", Toast.LENGTH_SHORT).show()
-    }
-    fun <I> open(launcher: ManagedActivityResultLauncher<I, *>, input: I) {
-        try {
-            launcher.launch(input)
-        } catch (e: ActivityNotFoundException) {
-            Log.w("SettingsDialog", "No file picker: ${e.message}")
-            Toast.makeText(context, "No app here can open files", Toast.LENGTH_SHORT).show()
-        }
-    }
+    val files = rememberSettingsActions(onSetAutoBackupFolder, onExportScenarios, onImportScenarios, onLocationEnrichmentToggle)
 
     Dialog(onDismissRequest = onDismiss) {
         Surface(
@@ -143,7 +125,7 @@ fun SettingsDialog(
                     verticalArrangement = Arrangement.spacedBy(28.dp)
                 ) {
                     Section("Appearance") {
-                        ChoiceRow("Theme", THEMES, uiState.theme, onThemeChange)
+                        ChoiceRow("Theme", THEMES, uiState.theme) { if (it == null) onNewLook() else onThemeChange(it) }
                     }
 
                     Section("Alerts") {
@@ -160,13 +142,8 @@ fun SettingsDialog(
                         HoursRow(uiState.replyListenHours, onReplyListenHoursChange)
                         SwitchRow(
                             "Add nearby events", "Sends your location to Event Horizon",
-                            uiState.isLocationEnrichmentEnabled
-                        ) { enabled ->
-                            val allowed = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) ==
-                                PackageManager.PERMISSION_GRANTED
-                            if (!enabled || allowed) onLocationEnrichmentToggle(enabled)
-                            else locationLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
-                        }
+                            uiState.isLocationEnrichmentEnabled, files.setLocation
+                        )
                     }
 
                     Section("Test") {
@@ -175,13 +152,11 @@ fun SettingsDialog(
 
                     Section("Backup") {
                         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            WideButton("Export", Modifier.weight(1f)) { open(exportLauncher, "redrocket-backup.json") }
-                            WideButton("Import", Modifier.weight(1f)) {
-                                open(importLauncher, arrayOf("application/json", "application/octet-stream", "*/*"))
-                            }
+                            WideButton("Export", Modifier.weight(1f)) { files.export() }
+                            WideButton("Import", Modifier.weight(1f)) { files.import() }
                         }
                         Hint("Importing keeps what you have and updates matching scenarios.")
-                        BackupFolderRow(uiState.autoBackupUri) { open(backupFolderLauncher, null) }
+                        BackupFolderRow(uiState.autoBackupUri) { files.chooseFolder() }
                     }
 
                     if (devUnlocked) {
@@ -228,6 +203,66 @@ fun SettingsDialog(
         }
         if (showTestSend) TestSendSheet(onSendTestMessage) { showTestSend = false }
     }
+}
+
+internal class SettingsActions(
+    val export: () -> Unit,
+    val import: () -> Unit,
+    val chooseFolder: () -> Unit,
+    val setLocation: (Boolean) -> Unit
+)
+
+@Composable
+internal fun rememberSettingsActions(
+    onSetAutoBackupFolder: (Uri) -> Unit,
+    onExportScenarios: (Uri) -> Unit,
+    onImportScenarios: (Uri) -> Unit,
+    onLocationEnrichmentToggle: (Boolean) -> Unit
+): SettingsActions {
+    val context = LocalContext.current
+    val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        uri?.let(onExportScenarios)
+    }
+    val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri?.let(onImportScenarios)
+    }
+    val backupFolderLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        uri?.let(onSetAutoBackupFolder)
+    }
+    val locationLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) onLocationEnrichmentToggle(true)
+        else Toast.makeText(context, "Location is blocked for Red Rocket", Toast.LENGTH_SHORT).show()
+    }
+    fun <I> open(launcher: ManagedActivityResultLauncher<I, *>, input: I) {
+        try {
+            launcher.launch(input)
+        } catch (e: ActivityNotFoundException) {
+            Log.w("SettingsDialog", "No file picker: ${e.message}")
+            Toast.makeText(context, "No app here can open files", Toast.LENGTH_SHORT).show()
+        }
+    }
+    return SettingsActions(
+        export = { open(exportLauncher, "redrocket-backup.json") },
+        import = { open(importLauncher, arrayOf("application/json", "application/octet-stream", "*/*")) },
+        chooseFolder = { open(backupFolderLauncher, null) },
+        setLocation = { enabled ->
+            val allowed = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) ==
+                PackageManager.PERMISSION_GRANTED
+            if (!enabled || allowed) onLocationEnrichmentToggle(enabled)
+            else locationLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
+        }
+    )
+}
+
+@Composable
+internal fun rememberBackupFolderName(folderUri: String): String {
+    val context = LocalContext.current
+    val folder by produceState("App storage", folderUri) {
+        value = if (folderUri.isEmpty()) "App storage" else withContext(Dispatchers.IO) {
+            DocumentFile.fromTreeUri(context, Uri.parse(folderUri))?.name ?: folderUri
+        }
+    }
+    return folder
 }
 
 @Composable
@@ -315,12 +350,7 @@ private fun HoursRow(hours: Int, onChange: (Int) -> Unit) {
 
 @Composable
 private fun BackupFolderRow(folderUri: String, onChange: () -> Unit) {
-    val context = LocalContext.current
-    val folder by produceState("App storage", folderUri) {
-        value = if (folderUri.isEmpty()) "App storage" else withContext(Dispatchers.IO) {
-            DocumentFile.fromTreeUri(context, Uri.parse(folderUri))?.name ?: folderUri
-        }
-    }
+    val folder = rememberBackupFolderName(folderUri)
     Row(verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text("Automatic backup", style = MaterialTheme.typography.bodyLarge)
@@ -364,7 +394,7 @@ private fun ManualEntry(title: String, text: String) {
 }
 
 @Composable
-private fun TestSendSheet(onSend: (String) -> Unit, onDismiss: () -> Unit) {
+internal fun TestSendSheet(onSend: (String) -> Unit, onDismiss: () -> Unit) {
     var phone by remember { mutableStateOf("") }
     val focusRequester = remember { FocusRequester() }
     // Same range as a contact's number
@@ -387,7 +417,7 @@ private fun TestSendSheet(onSend: (String) -> Unit, onDismiss: () -> Unit) {
 }
 
 @Composable
-private fun DebugTools(
+internal fun DebugTools(
     uiState: MainUiState,
     onToggleDebug: (Boolean) -> Unit,
     onForceSequentialChange: (Boolean) -> Unit,
