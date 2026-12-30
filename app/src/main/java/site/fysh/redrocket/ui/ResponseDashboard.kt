@@ -218,7 +218,7 @@ internal fun Context.openDialer(number: String) {
         startActivity(Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", number, null)))
     } catch (_: ActivityNotFoundException) {
         Toast.makeText(this, "No phone app found. Call $number another way.", Toast.LENGTH_LONG).show()
-    } catch (_: RuntimeException) {
+    } catch (_: SecurityException) {
         Toast.makeText(this, "Couldn't open the phone app. Call $number another way.", Toast.LENGTH_LONG).show()
     }
 }
