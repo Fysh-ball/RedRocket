@@ -40,5 +40,5 @@ internal class AlertTestPhone(private val app: EmergencyApp) {
     fun queuedTexts(): List<String> = runBlocking { app.database.pendingMessageDao().getPending().map { it.message.substringBefore("\n") } }
 
     /** Long enough for an alert to have queued its texts, so an empty queue means nothing was sent. */
-    fun waitForNothing() = repeat(30) { TestPhone.settle() }
+    fun waitForNothing(settle: () -> Unit) = repeat(30) { settle() }
 }

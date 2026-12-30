@@ -1,5 +1,6 @@
 package site.fysh.redrocket.service
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -12,6 +13,10 @@ import org.robolectric.annotation.Config
 import site.fysh.redrocket.EmergencyApp
 import site.fysh.redrocket.TestPhone
 import site.fysh.redrocket.TestPhone.await
+import site.fysh.redrocket.model.PendingMessage
+import site.fysh.redrocket.model.PendingMessageDao
+import site.fysh.redrocket.queue.MessageQueueManager
+import java.util.concurrent.CopyOnWriteArrayList
 
 private const val MINUTE = 60_000L
 private const val HOUR = 60 * MINUTE
@@ -23,12 +28,21 @@ class PlanLockTest {
     private lateinit var app: EmergencyApp
     private lateinit var phone: AlertTestPhone
     private val plan get() = runBlocking { app.database.scenarioDao().getScenarioById(TestPhone.tornado.id)!! }
+    private val history = CopyOnWriteArrayList<String>()
+    private val releaseInsert = CompletableDeferred<Unit>()
     private var alerts = 0
 
     @Before
     fun setUp() {
         app = TestPhone.start()
         runBlocking { app.database.scenarioDao().insertScenario(TestPhone.tornado) }
+        val dao = app.database.pendingMessageDao()
+        app.queueManager = MessageQueueManager(object : PendingMessageDao by dao {
+            override suspend fun insert(msg: PendingMessage): Long {
+                releaseInsert.await()
+                return dao.insert(msg).also { history.add(msg.message) }
+            }
+        })
         phone = AlertTestPhone(app)
     }
 
@@ -55,12 +69,25 @@ class PlanLockTest {
         assertEquals("Unlock did not open the plan", true, alertSends())
     }
 
+    @Test
+    fun delayedSend() {
+        assertTrue("a text queued after 30 settles was missed", alertSends(holdForSettles = 31))
+        assertEquals(listOf("Go to the cellar"), history.toList())
+        assertTrue(phone.queuedTexts().isEmpty())
+    }
+
     /** Each alert has its own words, so the filter for the same alert arriving twice stays out of it. */
-    private fun alertSends(): Boolean {
+    private fun alertSends(holdForSettles: Int = 0): Boolean {
+        if (holdForSettles == 0) releaseInsert.complete(Unit)
+        var settles = 0
         alerts++
         phone.cellBroadcast("Tornado warning until 5:${10 + alerts} PM. Take shelter now.")
-        phone.waitForNothing()
+        phone.waitForNothing {
+            TestPhone.settle()
+            if (++settles == holdForSettles) releaseInsert.complete(Unit)
+        }
         val sent = phone.queuedTexts().isNotEmpty()
+        releaseInsert.complete(Unit)
         runBlocking { app.queueManager.hardReset() }
         await("the queue did not empty") { phone.queuedTexts().isEmpty() }
         return sent
