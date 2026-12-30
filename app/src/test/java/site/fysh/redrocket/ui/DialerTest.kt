@@ -1,12 +1,15 @@
 package site.fysh.redrocket.ui
 
 import android.app.Activity
+import android.content.ContextWrapper
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ActivityInfo
 import android.content.pm.ResolveInfo
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertThrows
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -54,5 +57,27 @@ class DialerTest {
 
         assertEquals("No phone app found. Call 555 0100 another way.", ShadowToast.getTextOfLatestToast())
         assertNull(shadowOf(activity).nextStartedActivity)
+    }
+
+    private fun failingDialer(failure: RuntimeException) = object : ContextWrapper(activity) {
+        override fun startActivity(intent: Intent) = throw failure
+    }
+
+    @Test
+    fun blockedDialer() {
+        failingDialer(SecurityException()).openDialer("555 0100")
+
+        assertEquals("Couldn't open the phone app. Call 555 0100 another way.", ShadowToast.getTextOfLatestToast())
+    }
+
+    @Test
+    fun otherFailure() {
+        val failure = IllegalStateException("boom")
+        val context = failingDialer(failure)
+
+        val thrown = assertThrows(IllegalStateException::class.java) { context.openDialer("555 0100") }
+
+        assertSame(failure, thrown)
+        assertEquals(0, ShadowToast.shownToastCount())
     }
 }
