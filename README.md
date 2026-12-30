@@ -4,6 +4,12 @@ Red Rocket is an automated emergency response app that keeps your contacts infor
 
 When an emergency alert hits your device, Red Rocket detects it, matches it against your custom scenarios, and automatically sends your pre-written message to the people you chose. No fumbling with your phone. No hoping you remember who to call.
 
+<p>
+<img src="docs/screenshots/1-make-your-plan.png" width="30%" alt="The first page of setup: four short questions make the plan">
+<img src="docs/screenshots/2-check-your-plan.png" width="30%" alt="A tornado plan to check: the alert words, the number to text and the message">
+<img src="docs/screenshots/3-you-are-set.png" width="30%" alt="Setup finished: what the phone will send, and to whom">
+</p>
+
 ---
 
 ## Download
