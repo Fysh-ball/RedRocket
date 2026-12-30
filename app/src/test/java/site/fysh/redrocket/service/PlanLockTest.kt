@@ -30,7 +30,7 @@ class PlanLockTest {
     private val plan get() = runBlocking { app.database.scenarioDao().getScenarioById(TestPhone.tornado.id)!! }
     private val history = CopyOnWriteArrayList<String>()
     private val releaseInsert = CompletableDeferred<Unit>()
-    private var alerts = 0
+    private var warningMinute = 11
 
     @Before
     fun setUp() {
@@ -71,23 +71,24 @@ class PlanLockTest {
 
     @Test
     fun delayedSend() {
-        assertTrue("a text queued after 30 settles was missed", alertSends(holdForSettles = 31))
+        val sent = alertSends("Tornado warning until 8:30 PM. Take shelter now.", holdForSettles = 31)
+        assertTrue("a text queued after 30 settles was missed", sent)
         assertEquals(listOf("Go to the cellar"), history.toList())
         assertTrue(phone.queuedTexts().isEmpty())
     }
 
     /** Each alert has its own words, so the filter for the same alert arriving twice stays out of it. */
-    private fun alertSends(holdForSettles: Int = 0): Boolean {
-        if (holdForSettles == 0) releaseInsert.complete(Unit)
+    private fun alertSends(
+        text: String = "Tornado warning until 5:${warningMinute++} PM. Take shelter now.",
+        holdForSettles: Int = 0
+    ): Boolean {
+        history.clear()
         var settles = 0
-        alerts++
-        phone.cellBroadcast("Tornado warning until 5:${10 + alerts} PM. Take shelter now.")
-        phone.waitForNothing {
-            TestPhone.settle()
-            if (++settles == holdForSettles) releaseInsert.complete(Unit)
+        phone.cellBroadcast(text) {
+            if (settles++ == holdForSettles) releaseInsert.complete(Unit)
         }
-        val sent = phone.queuedTexts().isNotEmpty()
-        releaseInsert.complete(Unit)
+        assertEquals(history.size, runBlocking { app.queueManager.getDetailedStatus().totalEnqueued })
+        val sent = history.isNotEmpty()
         runBlocking { app.queueManager.hardReset() }
         await("the queue did not empty") { phone.queuedTexts().isEmpty() }
         return sent

@@ -1,9 +1,11 @@
 package site.fysh.redrocket.ui
 
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.text.format.DateFormat
+import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.*
 import androidx.compose.animation.fadeIn
@@ -212,7 +214,13 @@ internal fun listeningTime(elapsed: Long): String {
 
 /** Opens the phone app with the number filled in; nothing is dialled until they press call there. */
 internal fun Context.openDialer(number: String) {
-    runCatching { startActivity(Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", number, null))) }
+    try {
+        startActivity(Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", number, null)))
+    } catch (_: ActivityNotFoundException) {
+        Toast.makeText(this, "No phone app found. Call $number another way.", Toast.LENGTH_LONG).show()
+    } catch (_: RuntimeException) {
+        Toast.makeText(this, "Couldn't open the phone app. Call $number another way.", Toast.LENGTH_LONG).show()
+    }
 }
 
 @Composable

@@ -8,6 +8,7 @@ import android.os.Process
 import android.service.notification.StatusBarNotification
 import kotlinx.coroutines.runBlocking
 import org.robolectric.Robolectric
+import org.robolectric.Shadows.shadowOf
 import site.fysh.redrocket.EmergencyApp
 import site.fysh.redrocket.TestPhone
 
@@ -15,17 +16,23 @@ private const val CELL_BROADCAST = "android.provider.Telephony.SMS_EMERGENCY_CB_
 
 /** Real alerts as the phone delivers them, and the texts they queue. */
 internal class AlertTestPhone(private val app: EmergencyApp) {
+    private val receiver = EmergencyBroadcastReceiver()
     private val listener by lazy {
         Robolectric.buildService(EmergencyNotificationListener::class.java).create().get().apply { onListenerConnected() }
     }
 
     init {
-        app.registerReceiver(EmergencyBroadcastReceiver(), IntentFilter(CELL_BROADCAST), Context.RECEIVER_NOT_EXPORTED)
+        app.registerReceiver(receiver, IntentFilter(CELL_BROADCAST), Context.RECEIVER_NOT_EXPORTED)
     }
 
-    fun cellBroadcast(text: String) {
+    fun cellBroadcast(text: String, onWait: () -> Unit = {}) {
+        val previous = shadowOf(receiver).originalPendingResult
         app.sendBroadcast(Intent(CELL_BROADCAST).putExtra("message", text))
-        TestPhone.settle()
+        TestPhone.await("the cell broadcast receiver did not finish") {
+            onWait()
+            val result = shadowOf(receiver).originalPendingResult
+            result != null && result !== previous && shadowOf(result).future.isDone
+        }
     }
 
     fun alertNotification(text: String) {
@@ -38,7 +45,4 @@ internal class AlertTestPhone(private val app: EmergencyApp) {
     }
 
     fun queuedTexts(): List<String> = runBlocking { app.database.pendingMessageDao().getPending().map { it.message.substringBefore("\n") } }
-
-    /** Long enough for an alert to have queued its texts, so an empty queue means nothing was sent. */
-    fun waitForNothing(settle: () -> Unit) = repeat(30) { settle() }
 }
